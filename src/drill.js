@@ -48,6 +48,12 @@ let quizScore = 0;
 let quizProblems = [];
 let quizLength = 20;
 
+/** @type {ReturnType<typeof setInterval> | null} */
+let speedTimerId = null;
+let speedSecondsLeft = 10;
+/** Time limit per question (seconds) */
+const SPEED_LIMIT_SECONDS = 10;
+
 /** @type {SpeechSynthesisVoice[]} */
 let englishVoices = [];
 
@@ -754,6 +760,7 @@ function startClassification(type) {
 }
 
 function goToTop() {
+  stopSpeedTimer();
   carousel.to(0);
   activeDraggies.forEach((d) => d.destroy());
   activeDraggies = [];
@@ -915,7 +922,117 @@ function setQuizButtons(englishToJapanese, buttons, choices) {
   });
 }
 
+function stopSpeedTimer() {
+  if (speedTimerId !== null) {
+    clearInterval(speedTimerId);
+    speedTimerId = null;
+  }
+}
+
+function updateSpeedTimerDisplay() {
+  const el = document.getElementById("speedTimer");
+  const bar = document.getElementById("speedTimerBar");
+  if (el) el.textContent = String(speedSecondsLeft);
+  if (bar) {
+    const pct = Math.max(0, (speedSecondsLeft / SPEED_LIMIT_SECONDS) * 100);
+    bar.style.width = pct + "%";
+    bar.classList.remove("bg-danger", "bg-warning", "bg-success");
+    if (el) el.classList.remove("text-danger", "text-warning", "text-success");
+    if (speedSecondsLeft <= 3) {
+      bar.classList.add("bg-danger");
+      if (el) el.classList.add("text-danger");
+    } else if (speedSecondsLeft <= 5) {
+      bar.classList.add("bg-warning");
+      if (el) el.classList.add("text-warning");
+    } else {
+      bar.classList.add("bg-success");
+      if (el) el.classList.add("text-success");
+    }
+  }
+}
+
+function startSpeedTimer() {
+  stopSpeedTimer();
+  speedSecondsLeft = SPEED_LIMIT_SECONDS;
+  updateSpeedTimerDisplay();
+
+  speedTimerId = setInterval(() => {
+    speedSecondsLeft -= 1;
+    updateSpeedTimerDisplay();
+    if (speedSecondsLeft <= 0) {
+      stopSpeedTimer();
+      handleSpeedTimeout();
+    }
+  }, 1000);
+}
+
+/**
+ * Time ran out → treat as incorrect and advance.
+ */
+async function handleSpeedTimeout() {
+  const buttons = [...document.getElementById("choices").children];
+  buttons.forEach((b) => {
+    b.disabled = true;
+  });
+
+  speechSynthesis.cancel();
+  playAudio("incorrect", 0.3);
+
+  const choices = quizProblems[quizQuestionIndex - 1];
+  const answer = choices.find((c) => c.isAnswer);
+  getResultRows()[quizQuestionIndex - 1].classList.add("table-danger");
+
+  buttons.forEach((btn) => {
+    if (!btn.dataset.answer) {
+      btn.classList.add("text-danger");
+    }
+  });
+
+  await recordQuizAnswer(answer.en, false);
+
+  setTimeout(async () => {
+    buttons.forEach((b) => {
+      b.disabled = false;
+    });
+    await advanceQuizAfterAnswer(false);
+  }, 400);
+}
+
+/**
+ * Shared advance logic after a correct choice or timeout.
+ * @param {boolean} isCorrect
+ */
+async function advanceQuizAfterAnswer(isCorrect) {
+  quizQuestionIndex += 1;
+  if (isCorrect) {
+    quizScore += 1;
+  }
+
+  const buttons = [...document.getElementById("choices").children];
+  const englishToJapanese = document.getElementById("testType1").checked;
+
+  if (quizQuestionIndex > quizLength) {
+    stopSpeedTimer();
+    document.getElementById("score").textContent = quizScore;
+    document.getElementById("testLength").textContent = quizLength;
+    carousel.to(3);
+    return;
+  }
+
+  const next = quizProblems[quizQuestionIndex - 1];
+  setResultRow(quizQuestionIndex, next);
+  setQuizButtons(englishToJapanese, buttons, next);
+  startSpeedTimer();
+}
+
+/**
+ * Start a timed quiz (always 10s per question).
+ * @param {"all"|"learning"|"seq"} type
+ * @param {HTMLProgressElement} [progressEl]
+ */
 function startQuiz(type, progressEl) {
+  stopSpeedTimer();
+
   const rows = getResultRows();
   rows.forEach((row) => row.classList.remove("table-danger"));
 
@@ -926,6 +1043,9 @@ function startQuiz(type, progressEl) {
   quizScore = 0;
 
   const buttons = [...document.getElementById("choices").children];
+  buttons.forEach((b) => {
+    b.disabled = false;
+  });
   const englishToJapanese = document.getElementById("testType1").checked;
 
   clearResultRows();
@@ -939,7 +1059,16 @@ function startQuiz(type, progressEl) {
     voiceBtn.classList.add("d-none");
   }
 
+  startSpeedTimer();
   carousel.to(2);
+  // Ensure word + choices are in view (no hidden-by-scroll start)
+  requestAnimationFrame(() => {
+    const panel = document.getElementById("test2panel");
+    if (panel) {
+      panel.scrollIntoView({ behavior: "instant", block: "start" });
+    }
+    window.scrollTo({ top: 0, behavior: "instant" });
+  });
 }
 
 function isCurrentAnswerCorrect() {
@@ -991,32 +1120,31 @@ async function recordQuizAnswer(lemma, isCorrect) {
 }
 
 async function onQuizChoiceClick(event) {
+  if (event.target.disabled) return;
+
   const buttons = [...document.getElementById("choices").children];
   const choices = quizProblems[quizQuestionIndex - 1];
-  const englishToJapanese = document.getElementById("testType1").checked;
 
   if (event.target.dataset.answer) {
-    // Correct choice
-    quizQuestionIndex += 1;
+    stopSpeedTimer();
+    buttons.forEach((b) => {
+      b.disabled = true;
+    });
+
     const isCorrect = isCurrentAnswerCorrect();
-    quizScore += isCorrect ? 1 : 0;
     playAudio("correct", 0.3);
 
     const answer = choices.find((c) => c.isAnswer);
     event.target.textContent = "⭕ " + answer.ja;
     await recordQuizAnswer(answer.en, isCorrect);
 
-    if (quizQuestionIndex > quizLength) {
-      document.getElementById("score").textContent = quizScore;
-      document.getElementById("testLength").textContent = quizLength;
-      carousel.to(3);
-    } else {
-      const next = quizProblems[quizQuestionIndex - 1];
-      setResultRow(quizQuestionIndex, next);
-      setQuizButtons(englishToJapanese, buttons, next);
-    }
+    setTimeout(async () => {
+      buttons.forEach((b) => {
+        b.disabled = false;
+      });
+      await advanceQuizAfterAnswer(isCorrect);
+    }, 300);
   } else {
-    // Wrong choice
     speechSynthesis.cancel();
     playAudio("incorrect", 0.3);
     const pos = buttons.findIndex((btn) => btn === event.target);
@@ -1028,6 +1156,7 @@ async function onQuizChoiceClick(event) {
 }
 
 async function finishQuiz() {
+  stopSpeedTimer();
   await saveLevelIndex();
   goToTop();
 }

@@ -54,6 +54,33 @@
         --bs-btn-active-bg: var(--bs-gray-600);
         --bs-btn-active-border-color: var(--bs-gray-500);
       }
+      /* Quiz panel: keep word + choices visible without awkward scroll */
+      #test2panel {
+        min-height: auto;
+      }
+      #test2panel .quiz-header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: var(--bs-body-bg);
+        padding-bottom: 0.5rem;
+      }
+      #speedTimer {
+        font-size: 2.5rem;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+        font-weight: 700;
+      }
+      #test2panel #choices .btn {
+        margin-top: 0.4rem;
+        margin-bottom: 0.4rem;
+        padding-top: 0.65rem;
+        padding-bottom: 0.65rem;
+      }
+      #test2panel .quiz-lemma {
+        font-size: 1.5rem;
+        margin: 0;
+      }
     </style>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/animate.css@4.1.1/animate.min.css" media="print" onload="this.media='all'">
   </head>
@@ -262,23 +289,31 @@ sudo apt install festival speech-dispatcher-festival</code></pre>
           <div id="test1noneed" class="d-none notranslate"></div>
         </div>
         <div id="test2panel" class="carousel-item">
-          <div class="d-flex justify-content-between align-items-end">
-            <div id="currRange"></div>
-            <div>
-              <button class="btn moveTop" type="button">
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M0 0h24v24H0z" fill="none"/><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
-              </button>
+          <div class="quiz-header">
+            <div class="d-flex justify-content-between align-items-center">
+              <div id="currRange" class="small text-muted"></div>
+              <div class="d-flex align-items-center gap-2">
+                <span id="speedTimer" class="text-danger">10</span>
+                <button class="btn moveTop p-1" type="button" title="トップへ">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M0 0h24v24H0z" fill="none"/><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+                </button>
+              </div>
             </div>
-            <div></div>
-          </div>
-          <div class="alert alert-dark p-5 text-center">
-            <h2><span id="test2lemma">lemma</span><button id="test2voice" class="btn" type="button">🔊</button></h2>
+            <div class="progress mt-1 mb-2" style="height:6px;">
+              <div id="speedTimerBar" class="progress-bar bg-danger" role="progressbar" style="width:100%; transition:width 0.2s linear;"></div>
+            </div>
+            <div class="alert alert-dark py-3 text-center mb-2">
+              <p class="quiz-lemma mb-0">
+                <span id="test2lemma">lemma</span>
+                <button id="test2voice" class="btn btn-sm" type="button">🔊</button>
+              </p>
+            </div>
           </div>
           <div id="choices">
-            <button class="btn btn-lg btn-light my-2 w-100 border" type="button"></button>
-            <button class="btn btn-lg btn-light my-2 w-100 border" type="button"></button>
-            <button class="btn btn-lg btn-light my-2 w-100 border" type="button"></button>
-            <button class="btn btn-lg btn-light my-2 w-100 border" type="button"></button>
+            <button class="btn btn-lg btn-light w-100 border" type="button"></button>
+            <button class="btn btn-lg btn-light w-100 border" type="button"></button>
+            <button class="btn btn-lg btn-light w-100 border" type="button"></button>
+            <button class="btn btn-lg btn-light w-100 border" type="button"></button>
           </div>
         </div>
         <div id="test2summary" class="carousel-item">
