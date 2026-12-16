@@ -1,58 +1,120 @@
+/**
+ * Vocabee - Drill page
+ * Word classification (drag & drop) and multiple-choice quiz.
+ *
+ * Word state convention (kept for compatibility with existing IndexedDB data):
+ *   - undefined / falsy : unlearned
+ *   - ends with "o"     : known
+ *   - ends with "x"     : learning
+ *   State is stored as a growing string of "o"/"x" marks (history).
+ */
+
 import {
   Carousel,
   Modal,
 } from "https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/+esm";
 
-const progresses = document.querySelectorAll("#seqTest progress");
-let level;
-let enjaList = [];
-let draggies = [];
-let test1method;
-let test2count = 0;
-let test2score = 0;
-let test2problems = [];
+// ---------------------------------------------------------------------------
+// Constants & shared state
+// ---------------------------------------------------------------------------
+
+const MAX_QUIZ_LENGTH = 20; // Too many questions makes review hard
+
+/** @type {HTMLProgressElement[]} */
+const progressBars = document.querySelectorAll("#seqTest progress");
+
+/** Current level (upper bound of the word range, e.g. 200, 400, ...) */
+let currentLevel;
+
+/**
+ * Word list for the current range.
+ * Each entry: [englishLemma, japaneseMeanings, stateString | undefined]
+ * @type {Array<[string, string, string|undefined]>}
+ */
+let wordList = [];
+
+/** Fast lookup: lemma → index in wordList */
+let lemmaIndexMap = new Map();
+
+/** Active Draggabilly instances */
+let activeDraggies = [];
+
+/** Current classification mode: "known" | "unlearned" | "learning" */
+let classificationMode;
+
+let quizQuestionIndex = 0;
+let quizScore = 0;
+/** @type {Choice[][]} */
+let quizProblems = [];
+let quizLength = 20;
+
+/** @type {SpeechSynthesisVoice[]} */
 let englishVoices = [];
-let testLength = 20;
-let audioContext;
+
+/** @type {AudioContext | null} */
+let audioContext = null;
 const audioBufferCache = {};
-const maxTestLength = 20; // 多すぎると復習しにくい
+
 const carousel = new Carousel(document.getElementById("main"), {
   interval: false,
   touch: false,
 });
+
 const modalNode = document.getElementById("modal");
 const modal = new Modal(modalNode);
-loadVoices();
-loadConfig();
-initFromIndexedDB();
+
+// ---------------------------------------------------------------------------
+// Config & theme
+// ---------------------------------------------------------------------------
 
 function loadConfig() {
-  if (localStorage.getItem("darkMode") == 1) {
+  const darkMode = localStorage.getItem("darkMode");
+  // Support both legacy "1"/"0" and modern "dark"/"light"
+  if (darkMode === "1" || darkMode === "dark") {
     document.documentElement.setAttribute("data-bs-theme", "dark");
+    localStorage.setItem("darkMode", "dark");
+  } else if (darkMode === "0" || darkMode === "light") {
+    document.documentElement.setAttribute("data-bs-theme", "light");
+    localStorage.setItem("darkMode", "light");
   }
-  if (localStorage.getItem("voice") != 1) {
+
+  if (localStorage.getItem("voice") !== "1") {
     document.getElementById("voiceOn").classList.add("d-none");
     document.getElementById("voiceOff").classList.remove("d-none");
   }
 }
 
 function toggleDarkMode() {
-  if (localStorage.getItem("darkMode") == 1) {
-    localStorage.setItem("darkMode", 0);
-    document.documentElement.setAttribute("data-bs-theme", "light");
+  const html = document.documentElement;
+  const isDark = html.getAttribute("data-bs-theme") === "dark";
+  const next = isDark ? "light" : "dark";
+  html.setAttribute("data-bs-theme", next);
+  localStorage.setItem("darkMode", next);
+}
+
+function toggleVoice() {
+  speechSynthesis.cancel();
+  if (localStorage.getItem("voice") === "1") {
+    localStorage.setItem("voice", "0");
+    document.getElementById("voiceOn").classList.add("d-none");
+    document.getElementById("voiceOff").classList.remove("d-none");
   } else {
-    localStorage.setItem("darkMode", 1);
-    document.documentElement.setAttribute("data-bs-theme", "dark");
+    localStorage.setItem("voice", "1");
+    document.getElementById("voiceOn").classList.remove("d-none");
+    document.getElementById("voiceOff").classList.add("d-none");
   }
 }
+
+// ---------------------------------------------------------------------------
+// Audio helpers
+// ---------------------------------------------------------------------------
 
 function createAudioContext() {
   if (globalThis.AudioContext) {
     return new globalThis.AudioContext();
-  } else {
-    console.error("Web Audio API is not supported in this browser");
-    return null;
   }
+  console.error("Web Audio API is not supported in this browser");
+  return null;
 }
 
 function unlockAudio() {
@@ -70,6 +132,7 @@ function unlockAudio() {
 async function loadAudio(name, url) {
   if (!audioContext) return;
   if (audioBufferCache[name]) return audioBufferCache[name];
+
   try {
     const response = await fetch(url);
     const arrayBuffer = await response.arrayBuffer();
@@ -82,660 +145,765 @@ async function loadAudio(name, url) {
   }
 }
 
-function playAudio(name, volume) {
+function playAudio(name, volume = 1) {
   if (!audioContext) return;
   const audioBuffer = audioBufferCache[name];
   if (!audioBuffer) {
     console.error(`Audio ${name} is not found in cache`);
     return;
   }
-  const sourceNode = audioContext.createBufferSource();
-  sourceNode.buffer = audioBuffer;
-  const gainNode = audioContext.createGain();
-  if (volume) gainNode.gain.value = volume;
-  gainNode.connect(audioContext.destination);
-  sourceNode.connect(gainNode);
-  sourceNode.start();
+
+  const source = audioContext.createBufferSource();
+  source.buffer = audioBuffer;
+  const gain = audioContext.createGain();
+  gain.gain.value = volume;
+  gain.connect(audioContext.destination);
+  source.connect(gain);
+  source.start();
 }
 
-function toggleVoice() {
-  speechSynthesis.cancel();
-  if (localStorage.getItem("voice") == 1) {
-    localStorage.setItem("voice", 0);
-    document.getElementById("voiceOn").classList.add("d-none");
-    document.getElementById("voiceOff").classList.remove("d-none");
-  } else {
-    localStorage.setItem("voice", 1);
-    document.getElementById("voiceOn").classList.remove("d-none");
-    document.getElementById("voiceOff").classList.add("d-none");
-  }
-}
+// ---------------------------------------------------------------------------
+// Speech synthesis
+// ---------------------------------------------------------------------------
 
 function loadVoices() {
-  // https://stackoverflow.com/questions/21513706/
-  const allVoicesObtained = new Promise((resolve) => {
-    let voices = speechSynthesis.getVoices();
-    if (voices.length !== 0) {
-      resolve(voices);
-    } else {
-      let supported = false;
-      speechSynthesis.addEventListener("voiceschanged", () => {
-        supported = true;
-        voices = speechSynthesis.getVoices();
-        resolve(voices);
-      });
-      setTimeout(() => {
-        if (!supported) {
-          document.getElementById("noTTS").classList.remove("d-none");
-        }
-      }, 1000);
-    }
-  });
   const jokeVoices = [
-    // "com.apple.eloquence.en-US.Flo",
     "com.apple.speech.synthesis.voice.Bahh",
     "com.apple.speech.synthesis.voice.Albert",
-    // "com.apple.speech.synthesis.voice.Fred",
     "com.apple.speech.synthesis.voice.Hysterical",
     "com.apple.speech.synthesis.voice.Organ",
     "com.apple.speech.synthesis.voice.Cellos",
     "com.apple.speech.synthesis.voice.Zarvox",
-    // "com.apple.eloquence.en-US.Rocko",
-    // "com.apple.eloquence.en-US.Shelley",
-    // "com.apple.speech.synthesis.voice.Princess",
-    // "com.apple.eloquence.en-US.Grandma",
-    // "com.apple.eloquence.en-US.Eddy",
     "com.apple.speech.synthesis.voice.Bells",
-    // "com.apple.eloquence.en-US.Grandpa",
     "com.apple.speech.synthesis.voice.Trinoids",
-    // "com.apple.speech.synthesis.voice.Kathy",
-    // "com.apple.eloquence.en-US.Reed",
     "com.apple.speech.synthesis.voice.Boing",
     "com.apple.speech.synthesis.voice.Whisper",
     "com.apple.speech.synthesis.voice.Deranged",
     "com.apple.speech.synthesis.voice.GoodNews",
     "com.apple.speech.synthesis.voice.BadNews",
     "com.apple.speech.synthesis.voice.Bubbles",
-    // "com.apple.voice.compact.en-US.Samantha",
-    // "com.apple.eloquence.en-US.Sandy",
-    // "com.apple.speech.synthesis.voice.Junior",
-    // "com.apple.speech.synthesis.voice.Ralph",
   ];
-  allVoicesObtained.then((voices) => {
-    englishVoices = voices
-      .filter((voice) => voice.lang == "en-US")
-      .filter((voice) => !jokeVoices.includes(voice.voiceURI));
-  });
-}
 
-function loopVoice(text, n) {
-  speechSynthesis.cancel();
-  text = new Array(n).fill(`${text}.`).join(" ");
-  const msg = new globalThis.SpeechSynthesisUtterance(text);
-  msg.voice = englishVoices[Math.floor(Math.random() * englishVoices.length)];
-  msg.lang = "en-US";
-  speechSynthesis.speak(msg);
-}
+  const voicesReady = new Promise((resolve) => {
+    let voices = speechSynthesis.getVoices();
+    if (voices.length !== 0) {
+      resolve(voices);
+      return;
+    }
 
-function setLearningButton(id, value) {
-  const btnCounter = document.getElementById(id);
-  btnCounter.textContent = value;
-  if (value == 0) {
-    btnCounter.parentNode.setAttribute("disabled", true);
-  } else {
-    btnCounter.parentNode.removeAttribute("disabled");
-  }
-}
-
-function setTest2LearningButton() {
-  const test2learning = document.getElementById("test2learning");
-  const learning = document.getElementById("learning").textContent;
-  if (learning == 0) {
-    test2learning.setAttribute("disabled", true);
-  } else {
-    test2learning.removeAttribute("disabled");
-  }
-}
-
-async function loadEnjaListFromIndexedDB(level, callback) {
-  const db = await openDB();
-  const dict = {};
-  getAllWords(db, level).then((words) => {
-    words.forEach((word) => {
-      dict[word.lemma] = word.state;
+    let supported = false;
+    speechSynthesis.addEventListener("voiceschanged", () => {
+      supported = true;
+      resolve(speechSynthesis.getVoices());
     });
-    enjaList = [];
-    fetch("/vocabee/data/" + level + ".csv")
-      .then((response) => response.text())
-      .then((text) => {
-        text.split("\n").forEach((line) => {
-          const [en, ja] = line.split(",");
-          enjaList.push([en, ja, dict[en]]);
-        });
-        callback();
-      });
+
+    setTimeout(() => {
+      if (!supported) {
+        document.getElementById("noTTS").classList.remove("d-none");
+      }
+    }, 1000);
+  });
+
+  voicesReady.then((voices) => {
+    englishVoices = voices
+      .filter((v) => v.lang === "en-US")
+      .filter((v) => !jokeVoices.includes(v.voiceURI));
   });
 }
 
-function getPlanRange(level) {
-  switch (true) {
-    case level <= 1800:
-      return 200;
-    case level <= 2600:
-      return 400;
-    default:
-      return 1000;
+/**
+ * Speak the given English text, repeated n times.
+ * @param {string} text
+ * @param {number} times
+ */
+function speakEnglish(text, times = 1) {
+  speechSynthesis.cancel();
+  const utteranceText = new Array(times).fill(`${text}.`).join(" ");
+  const utterance = new globalThis.SpeechSynthesisUtterance(utteranceText);
+  if (englishVoices.length > 0) {
+    utterance.voice =
+      englishVoices[Math.floor(Math.random() * englishVoices.length)];
   }
+  utterance.lang = "en-US";
+  speechSynthesis.speak(utterance);
 }
 
-function loadPlans(state) {
-  const [unlearned, known] = state;
-  const learning = getPlanRange(level) - known - unlearned;
-  setLearningButton("known", known);
-  setLearningButton("unlearned", unlearned);
-  setLearningButton("learning", learning);
-  setTest2LearningButton();
-}
+// ---------------------------------------------------------------------------
+// IndexedDB helpers
+// ---------------------------------------------------------------------------
 
-function loadProgresses(states) {
-  const level = Number(document.getElementById("levelFrom").textContent);
-  const trs = document.getElementById("seqTest").querySelectorAll("tr");
-  const num = enjaList.length / 10;
-  for (let i = 0; i < trs.length; i++) {
-    const tds = trs[i].getElementsByTagName("td");
-    const label = tds[0];
-    const range = `${level + num * i}-${level + num * (i + 1) - 1}`;
-    label.textContent = range;
-    const progress = tds[1].querySelector("progress");
-    const [_unlearned, known] = states[i];
-    const rate = Math.ceil(known / enjaList.length * 1000);
-    progress.max = num;
-    progress.value = known;
-    progress.title = rate + "%";
-    progress.dataset.range = range;
-  }
-}
-
-function updatePlan(id, count) {
-  const counter = document.getElementById(id);
-  counter.textContent = count;
-  const btn = counter.parentNode;
-  btn.classList.add("animate__animated", "animate__flipInY");
-  btn.removeAttribute("disabled");
-}
-
-function updatePlans(known, unlearned, learning) {
-  const prevKnown = parseInt(document.getElementById("known").textContent);
-  const prevUnlearned = parseInt(
-    document.getElementById("unlearned").textContent,
-  );
-  const prevLearning = parseInt(
-    document.getElementById("learning").textContent,
-  );
-  const currKnown = prevKnown + known;
-  const currUnlearned = prevUnlearned + unlearned;
-  const currLearning = prevLearning + learning;
-  updatePlan("known", currKnown);
-  updatePlan("unlearned", currUnlearned);
-  updatePlan("learning", currLearning);
-}
-
-function openDB() {
+function openDatabase() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open("vocabee");
-    req.onsuccess = (e) => resolve(e.target.result);
-    req.onerror = () => reject(new Error("failed to open db"));
-    req.onupgradeneeded = (e) => {
-      const db = e.target.result;
-      db.createObjectStore("index", { keyPath: "level" });
-      const words = db.createObjectStore("words", { keyPath: "lemma" });
-      words.createIndex("level", "level", { unique: false });
+    const request = indexedDB.open("vocabee");
+
+    request.onsuccess = (event) => resolve(event.target.result);
+    request.onerror = () => reject(new Error("Failed to open IndexedDB"));
+
+    request.onupgradeneeded = (event) => {
+      const db = event.target.result;
+      if (!db.objectStoreNames.contains("index")) {
+        db.createObjectStore("index", { keyPath: "level" });
+      }
+      if (!db.objectStoreNames.contains("words")) {
+        const store = db.createObjectStore("words", { keyPath: "lemma" });
+        store.createIndex("level", "level", { unique: false });
+      }
     };
   });
 }
 
-function getAllWords(db, level) {
+function getWordsByLevel(db, level) {
   return new Promise((resolve, reject) => {
-    let words;
-    const storeName = "words";
-    const tx = db.transaction(storeName, "readonly");
-    const req = tx.objectStore(storeName).index("level").getAll(level);
-    tx.oncomplete = () => resolve(words);
-    tx.onerror = (e) => reject(e);
-    req.onsuccess = (e) => {
-      words = e.target.result;
+    const transaction = db.transaction("words", "readonly");
+    const request = transaction
+      .objectStore("words")
+      .index("level")
+      .getAll(level);
+
+    let result = [];
+    request.onsuccess = (event) => {
+      result = event.target.result;
     };
+    transaction.oncomplete = () => resolve(result);
+    transaction.onerror = (event) => reject(event);
   });
 }
 
 function getWordState(db, lemma) {
   return new Promise((resolve, reject) => {
-    let state;
-    const storeName = "words";
-    const tx = db.transaction(storeName, "readonly");
-    const req = tx.objectStore(storeName).get(lemma);
-    tx.oncomplete = () => resolve(state);
-    tx.onerror = (e) => reject(e);
-    req.onsuccess = (e) => {
-      const result = e.target.result;
-      result ? state = result.state : undefined;
-    };
-  });
-}
+    const transaction = db.transaction("words", "readonly");
+    const request = transaction.objectStore("words").get(lemma);
 
-async function putIndex(callback) {
-  const db = await openDB();
-  const storeName = "index";
-  let known = 0;
-  enjaList.forEach((enja) => {
-    if (enja[2] && enja[2].slice(-1) == "o") {
-      known += 1;
-    }
+    let state;
+    request.onsuccess = (event) => {
+      const record = event.target.result;
+      state = record ? record.state : undefined;
+    };
+    transaction.oncomplete = () => resolve(state);
+    transaction.onerror = (event) => reject(event);
   });
-  const data = { level: level, known: known };
-  const req = db.transaction(storeName, "readwrite")
-    .objectStore(storeName).put(data);
-  req.onsuccess = (e) => {
-    if (callback) callback(e);
-  };
-  req.onerror = () => console.log("failed to put");
 }
 
 function putWordState(db, lemma, state, callback) {
-  const storeName = "words";
-  const data = { lemma: lemma, level: level, state: state };
-  const req = db.transaction(storeName, "readwrite")
-    .objectStore(storeName).put(data);
-  req.onsuccess = (e) => {
-    if (callback) callback(e);
+  const data = { lemma, level: currentLevel, state };
+  const request = db
+    .transaction("words", "readwrite")
+    .objectStore("words")
+    .put(data);
+
+  request.onsuccess = (event) => {
+    if (callback) callback(event);
   };
-  req.onerror = () => console.log("failed to put");
+  request.onerror = () => console.error("Failed to put word state");
 }
 
-async function putWord(lemma, currentState) {
-  const db = await openDB();
-  getWordState(db, lemma).then((state) => {
-    state ? state += currentState : state = currentState;
-    putWordState(db, lemma, state);
-  });
+/**
+ * Append a mark ("o" or "x") to the existing state string.
+ * @param {string} lemma
+ * @param {"o"|"x"} mark
+ */
+async function appendWordMark(lemma, mark) {
+  const db = await openDatabase();
+  const existing = await getWordState(db, lemma);
+  const newState = existing ? existing + mark : mark;
+  putWordState(db, lemma, newState);
 }
 
-async function putWords() {
-  const db = await openDB();
-  enjaList.forEach((enja) => {
-    const lemma = enja[0];
-    const state = enja[2];
-    putWordState(db, lemma, state);
-  });
+/**
+ * Update the index entry (known count) for the current level.
+ * @param {Function} [callback]
+ */
+async function saveLevelIndex(callback) {
+  const db = await openDatabase();
+  let knownCount = 0;
+  for (const entry of wordList) {
+    if (entry[2] && entry[2].slice(-1) === "o") {
+      knownCount += 1;
+    }
+  }
+  const data = { level: currentLevel, known: knownCount };
+  const request = db
+    .transaction("index", "readwrite")
+    .objectStore("index")
+    .put(data);
+
+  request.onsuccess = (event) => {
+    if (callback) callback(event);
+  };
+  request.onerror = () => console.error("Failed to put index");
 }
 
-function putWordsBase(id, state) {
-  const objs = [...document.getElementById(id).lastElementChild.children];
-  const lemmas = objs.map((e) => e.textContent);
-  const poses = lemmas.map((lemma) => {
-    return enjaList.findIndex((enja) => enja[0] == lemma); // TODO: slow?
-  });
-  lemmas.forEach(async (lemma, i) => {
-    updateEnjaListState(poses[i], state);
-    await putWord(lemma, state);
-  });
-  return poses;
+// ---------------------------------------------------------------------------
+// Plan / progress UI
+// ---------------------------------------------------------------------------
+
+/**
+ * Number of words that belong to a given level key.
+ * @param {number} level
+ */
+function getPlanSize(level) {
+  if (level <= 1800) return 200;
+  if (level <= 2600) return 400;
+  return 1000;
 }
 
-function putWordsFromTest1() {
-  const knownPoses = putWordsBase("test1known", "o");
-  const learningPoses = putWordsBase("test1learning", "x");
-  updateProgresses(knownPoses, 1);
-  return [knownPoses.length, learningPoses.length];
-}
-
-function updateEnjaListState(lemmaPos, state) {
-  const prevState = enjaList[lemmaPos][2];
-  if (prevState) {
-    enjaList[lemmaPos][2] += state;
+function setCounterButton(id, value) {
+  const counter = document.getElementById(id);
+  counter.textContent = value;
+  const button = counter.parentNode;
+  if (value === 0) {
+    button.setAttribute("disabled", "true");
   } else {
-    enjaList[lemmaPos][2] = state;
+    button.removeAttribute("disabled");
   }
 }
 
-function updateProgresses(lemmaPoses, knownCount) {
-  const data = {};
-  lemmaPoses.forEach((lemmaPos) => {
-    const progressPos = Math.floor(lemmaPos / (enjaList.length / 10));
-    if (progressPos in data) {
-      data[progressPos] += knownCount;
-    } else {
-      data[progressPos] = knownCount;
-    }
-  });
+function updateLearningQuizButton() {
+  const button = document.getElementById("test2learning");
+  const learningCount = document.getElementById("learning").textContent;
+  if (learningCount === "0") {
+    button.setAttribute("disabled", "true");
+  } else {
+    button.removeAttribute("disabled");
+  }
+}
+
+/**
+ * @param {[number, number]} planState  [unlearned, known]
+ */
+function loadPlanCounters(planState) {
+  const [unlearned, known] = planState;
+  const learning = getPlanSize(currentLevel) - known - unlearned;
+  setCounterButton("known", known);
+  setCounterButton("unlearned", unlearned);
+  setCounterButton("learning", learning);
+  updateLearningQuizButton();
+}
+
+/**
+ * @param {Array<[number, number]>} segmentStates  per-segment [unlearned, known]
+ */
+function loadProgressBars(segmentStates) {
+  const levelFrom = Number(document.getElementById("levelFrom").textContent);
+  const rows = document.getElementById("seqTest").querySelectorAll("tr");
+  const segmentSize = wordList.length / 10;
+
+  for (let i = 0; i < rows.length; i++) {
+    const cells = rows[i].getElementsByTagName("td");
+    const label = cells[0];
+    const rangeStart = levelFrom + segmentSize * i;
+    const rangeEnd = levelFrom + segmentSize * (i + 1) - 1;
+    const rangeText = `${rangeStart}-${rangeEnd}`;
+    label.textContent = rangeText;
+
+    const progress = cells[1].querySelector("progress");
+    const [, known] = segmentStates[i];
+    const rate = Math.ceil((known / segmentSize) * 100);
+
+    progress.max = segmentSize;
+    progress.value = known;
+    progress.title = rate + "%";
+    progress.dataset.range = rangeText;
+  }
+}
+
+function animateCounter(id, count) {
+  const counter = document.getElementById(id);
+  counter.textContent = count;
+  const button = counter.parentNode;
+  button.classList.add("animate__animated", "animate__flipInY");
+  button.removeAttribute("disabled");
+}
+
+/**
+ * Apply deltas to the three counters.
+ * @param {number} knownDelta
+ * @param {number} unlearnedDelta
+ * @param {number} learningDelta
+ */
+function applyCounterDeltas(knownDelta, unlearnedDelta, learningDelta) {
+  const prevKnown = parseInt(document.getElementById("known").textContent, 10);
+  const prevUnlearned = parseInt(
+    document.getElementById("unlearned").textContent,
+    10,
+  );
+  const prevLearning = parseInt(
+    document.getElementById("learning").textContent,
+    10,
+  );
+
+  animateCounter("known", prevKnown + knownDelta);
+  animateCounter("unlearned", prevUnlearned + unlearnedDelta);
+  animateCounter("learning", prevLearning + learningDelta);
+}
+
+/**
+ * Update progress bars after classification.
+ * @param {number[]} lemmaIndices
+ * @param {number} knownDelta  +1 or -1
+ * @returns {number} total change applied
+ */
+function updateProgressBars(lemmaIndices, knownDelta) {
+  const changes = {};
+  for (const index of lemmaIndices) {
+    const segment = Math.floor(index / (wordList.length / 10));
+    changes[segment] = (changes[segment] || 0) + knownDelta;
+  }
+
   let total = 0;
-  for (const [progressKey, known] of Object.entries(data)) {
-    const progressPos = parseInt(progressKey);
-    const progress = progresses[progressPos];
-    const knownValue = parseInt(progress.value) + known;
-    const maxValue = parseInt(progress.max);
-    progress.value = knownValue;
-    progress.title = Math.ceil(knownValue / maxValue * 100) + "%";
+  for (const [segmentKey, delta] of Object.entries(changes)) {
+    const segment = parseInt(segmentKey, 10);
+    const progress = progressBars[segment];
+    const newValue = parseInt(progress.value, 10) + delta;
+    const maxValue = parseInt(progress.max, 10);
+    progress.value = newValue;
+    progress.title = Math.ceil((newValue / maxValue) * 100) + "%";
     progress.classList.add("animate__animated", "animate__bounceInLeft");
-    total += known;
+    total += delta;
   }
   return total;
 }
 
-function updateProgress(lemmaPos, knownCount) {
-  const progressPos = Math.floor(lemmaPos / (enjaList.length / 10));
-  const progress = progresses[progressPos];
-  const knownValue = parseInt(progress.value) + knownCount;
-  const maxValue = parseInt(progress.max);
-  progress.value = knownValue;
-  progress.title = Math.ceil(knownValue / maxValue * 100) + "%";
+function updateSingleProgressBar(lemmaIndex, knownDelta) {
+  const segment = Math.floor(lemmaIndex / (wordList.length / 10));
+  const progress = progressBars[segment];
+  const newValue = parseInt(progress.value, 10) + knownDelta;
+  const maxValue = parseInt(progress.max, 10);
+  progress.value = newValue;
+  progress.title = Math.ceil((newValue / maxValue) * 100) + "%";
   progress.classList.add("animate__animated", "animate__bounceInLeft");
 }
 
-function updateViewByKnown() {
-  putWordsBase("test1known", "o");
-  const learningPoses = putWordsBase("test1learning", "x");
-  const knownCount = updateProgresses(learningPoses, -1);
-  updatePlans(knownCount, 0, -knownCount);
+// ---------------------------------------------------------------------------
+// Word list loading & state helpers
+// ---------------------------------------------------------------------------
+
+function rebuildLemmaIndexMap() {
+  lemmaIndexMap = new Map();
+  wordList.forEach((entry, index) => {
+    lemmaIndexMap.set(entry[0], index);
+  });
 }
 
-function updateViewByLearning() {
-  const knownPoses = putWordsBase("test1known", "o");
-  putWordsBase("test1learning", "x");
-  const knownCount = updateProgresses(knownPoses, 1);
-  updatePlans(knownCount, 0, -knownCount);
+/**
+ * Load CSV + existing states for the given level.
+ * @param {number} level
+ * @param {Function} onReady
+ */
+async function loadWordList(level, onReady) {
+  const db = await openDatabase();
+  const storedWords = await getWordsByLevel(db, level);
+  const stateByLemma = {};
+  for (const word of storedWords) {
+    stateByLemma[word.lemma] = word.state;
+  }
+
+  wordList = [];
+  const response = await fetch("/vocabee/data/" + level + ".csv");
+  const text = await response.text();
+
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const [en, ja] = line.split(",");
+    wordList.push([en, ja, stateByLemma[en]]);
+  }
+
+  rebuildLemmaIndexMap();
+  onReady();
 }
 
-async function test1moveTop() {
-  switch (test1method) {
-    case "known": {
-      updateViewByKnown();
-      break;
+/**
+ * Update in-memory state by appending a mark.
+ * @param {number} index
+ * @param {"o"|"x"} mark
+ */
+function appendInMemoryMark(index, mark) {
+  const prev = wordList[index][2];
+  wordList[index][2] = prev ? prev + mark : mark;
+}
+
+/**
+ * Count unlearned / known for the whole plan and per segment.
+ * @returns {[[number, number], Array<[number, number]>]}
+ */
+function countStates() {
+  const plan = [0, 0]; // [unlearned, known]
+  const segments = Array.from({ length: 10 }, () => [0, 0]);
+
+  wordList.forEach((entry, index) => {
+    const state = entry[2];
+    const segment = Math.floor(index / (wordList.length / 10));
+
+    if (!state) {
+      plan[0] += 1;
+      segments[segment][0] += 1;
+    } else if (state.slice(-1) === "o") {
+      plan[1] += 1;
+      segments[segment][1] += 1;
     }
+  });
+
+  return [plan, segments];
+}
+
+// ---------------------------------------------------------------------------
+// Classification (drag & drop) – formerly "test1"
+// ---------------------------------------------------------------------------
+
+/**
+ * Persist words currently placed in a drop zone and update in-memory state.
+ * @param {string} zoneId  "test1known" | "test1learning"
+ * @param {"o"|"x"} mark
+ * @returns {number[]} indices of the affected lemmas
+ */
+function persistZoneWords(zoneId, mark) {
+  const zone = document.getElementById(zoneId);
+  const items = [...zone.lastElementChild.children];
+  const lemmas = items.map((el) => el.textContent);
+  const indices = lemmas.map((lemma) => lemmaIndexMap.get(lemma));
+
+  lemmas.forEach(async (lemma, i) => {
+    appendInMemoryMark(indices[i], mark);
+    await appendWordMark(lemma, mark);
+  });
+
+  return indices;
+}
+
+function persistClassificationResults() {
+  const knownIndices = persistZoneWords("test1known", "o");
+  const learningIndices = persistZoneWords("test1learning", "x");
+  updateProgressBars(knownIndices, 1);
+  return [knownIndices.length, learningIndices.length];
+}
+
+function applyKnownClassification() {
+  persistZoneWords("test1known", "o");
+  const learningIndices = persistZoneWords("test1learning", "x");
+  const knownDelta = updateProgressBars(learningIndices, -1);
+  applyCounterDeltas(knownDelta, 0, -knownDelta);
+}
+
+function applyLearningClassification() {
+  const knownIndices = persistZoneWords("test1known", "o");
+  persistZoneWords("test1learning", "x");
+  const knownDelta = updateProgressBars(knownIndices, 1);
+  applyCounterDeltas(knownDelta, 0, -knownDelta);
+}
+
+async function finishClassification() {
+  switch (classificationMode) {
+    case "known":
+      applyKnownClassification();
+      break;
     case "unlearned": {
-      const [known, learning] = putWordsFromTest1();
-      updatePlans(known, -known - learning, learning);
+      const [knownCount, learningCount] = persistClassificationResults();
+      applyCounterDeltas(
+        knownCount,
+        -(knownCount + learningCount),
+        learningCount,
+      );
       break;
     }
-    case "learning": {
-      updateViewByLearning();
+    case "learning":
+      applyLearningClassification();
       break;
-    }
   }
-  await putIndex();
-  moveTop();
+  await saveLevelIndex();
+  goToTop();
 }
 
-function searchByGoogle(event) {
-  event.preventDefault();
-  const input = document.getElementById("cse-search-input-box-id");
-  document.getElementById("searchResults").classList.remove("d-none");
-  const element = google.search.cse.element.getElement("searchresults-only0");
-  if (input.value == "") {
-    element.clearAllResults();
-  } else {
-    element.execute(input.value);
-  }
-}
-document.getElementById("cse-search-box-form-id").onsubmit = searchByGoogle;
-
-function search(event) {
-  const name = event.target.id.slice(6);
-  const lemma = document.getElementById("modal-title").textContent;
-  switch (name) {
-    case "Google":
-      globalThis.open(`https://www.google.com/search?q=${lemma}+意味`);
-      return;
-    case "Eijiro":
-      globalThis.open(`https://eow.alc.co.jp/search?q=${lemma}`);
-      return;
-    case "Weblio1":
-      globalThis.open(`https://ejje.weblio.jp/content/${lemma}`);
-      return;
-    case "DBMxNet":
-      globalThis.open(`https://dbmx.net/dict/search_union.cgi?q=${lemma}`);
-      return;
-    case "Weblio2":
-      globalThis.open(`https://ejje.weblio.jp/sentence/content/${lemma}`);
-      return;
-    case "ReversoContext":
-      globalThis.open(`https://context.reverso.net/翻訳/英語-日本語/${lemma}`);
-      return;
-  }
-}
-
-function addDragEvent(obj, meaning, reset) {
-  const test1known = document.getElementById("test1known");
-  const test1learning = document.getElementById("test1learning");
+/**
+ * Attach drag behavior to a word button.
+ * @param {HTMLElement} element
+ * @param {[string, string, string|undefined]} wordEntry
+ * @param {boolean} [alreadyPlaced]
+ */
+function attachDragHandlers(element, wordEntry, alreadyPlaced = false) {
+  const knownZone = document.getElementById("test1known");
+  const learningZone = document.getElementById("test1learning");
   const dragZone = document.getElementById("dragZone");
-  const draggie = new Draggabilly(obj);
-  if (!reset) {
-    obj.textContent = meaning[0];
-    obj.classList.add("btn-lg");
+  const draggie = new Draggabilly(element);
+
+  if (!alreadyPlaced) {
+    element.textContent = wordEntry[0];
+    element.classList.add("btn-lg");
   }
+
   draggie.on("staticClick", () => {
-    document.getElementById("meaning").textContent = meaning[1]
-      .split("|").join(", ");
-    document.getElementById("modal-title").textContent = meaning[0];
+    const meanings = wordEntry[1].split("|").join(", ");
+    document.getElementById("meaning").textContent = meanings;
+    document.getElementById("modal-title").textContent = wordEntry[0];
     modal.show();
   });
-  draggie.on("dragStart", (_event, _pointer) => {
-    const rect1 = obj.getBoundingClientRect();
-    document.body.appendChild(obj);
-    const rect2 = obj.getBoundingClientRect();
+
+  draggie.on("dragStart", () => {
+    const rect1 = element.getBoundingClientRect();
+    document.body.appendChild(element);
+    const rect2 = element.getBoundingClientRect();
     draggie.setPosition(rect1.left - rect2.left, rect1.top - rect2.top);
   });
-  draggie.on("dragEnd", (_event, _pointer) => {
-    obj.removeAttribute("style");
-    obj.classList.remove("btn-lg");
+
+  draggie.on("dragEnd", () => {
+    element.removeAttribute("style");
+    element.classList.remove("btn-lg");
+
     if (draggie.position.y < 0) {
-      const root = test1known.lastElementChild;
-      root.insertBefore(obj, root.firstElementChild);
+      const container = knownZone.lastElementChild;
+      container.insertBefore(element, container.firstElementChild);
     } else {
-      const root = test1learning.lastElementChild;
-      root.insertBefore(obj, root.firstElementChild);
+      const container = learningZone.lastElementChild;
+      container.insertBefore(element, container.firstElementChild);
     }
-    draggies = draggies.filter((d) => d != draggie);
+
+    activeDraggies = activeDraggies.filter((d) => d !== draggie);
     draggie.destroy();
-    addDragEvent(obj, meaning, true);
-    if (dragZone.children.length == 0) {
-      document.getElementById("test1moveTop").classList.remove("d-none"); // moveTop
+    // Re-attach so the word can still be clicked / re-dragged
+    attachDragHandlers(element, wordEntry, true);
+
+    if (dragZone.children.length === 0) {
+      document.getElementById("test1moveTop").classList.remove("d-none");
     }
   });
-  draggies.push(draggie);
+
+  activeDraggies.push(draggie);
+}
+
+function getWordsWithMark(mark) {
+  const result = [];
+  for (const entry of wordList) {
+    if (entry[2] && entry[2].slice(-1) === mark) {
+      result.push(entry);
+      if (result.length >= MAX_QUIZ_LENGTH) break;
+    }
+  }
+  return result;
+}
+
+function getUnlearnedWords() {
+  const result = [];
+  for (const entry of wordList) {
+    if (!entry[2]) {
+      result.push(entry);
+      if (result.length >= MAX_QUIZ_LENGTH) break;
+    }
+  }
+  return result;
+}
+
+function setupClassificationProblems(mode, mark) {
+  classificationMode = mode;
+  const problems = getWordsWithMark(mark);
+  const dragZone = document.getElementById("dragZone");
+  const unused = document.getElementById("test1noneed");
+
+  [...dragZone.children].forEach((el, i) => {
+    if (i >= problems.length) {
+      unused.appendChild(el);
+    } else {
+      attachDragHandlers(el, problems[i]);
+    }
+  });
+}
+
+function setupUnlearnedProblems() {
+  classificationMode = "unlearned";
+  const problems = getUnlearnedWords();
+  const dragZone = document.getElementById("dragZone");
+  const unused = document.getElementById("test1noneed");
+
+  [...dragZone.children].forEach((el, i) => {
+    if (i >= problems.length) {
+      unused.appendChild(el);
+    } else {
+      attachDragHandlers(el, problems[i]);
+    }
+  });
+}
+
+function resetClassificationUI() {
+  document.getElementById("test1moveTop").classList.add("d-none");
+
+  const dragZone = document.getElementById("dragZone");
+  const knownZone = document.getElementById("test1known");
+  const learningZone = document.getElementById("test1learning");
+  const unused = document.getElementById("test1noneed");
+
+  const moved = [
+    ...knownZone.lastElementChild.children,
+    ...learningZone.lastElementChild.children,
+    ...unused.children,
+  ];
+  moved.forEach((el) => dragZone.appendChild(el));
+  carousel.to(1);
+}
+
+function startClassification(type) {
+  resetClassificationUI();
+  switch (type) {
+    case "known":
+      setupClassificationProblems("known", "o");
+      break;
+    case "unlearned":
+      setupUnlearnedProblems();
+      break;
+    case "learning":
+      setupClassificationProblems("learning", "x");
+      break;
+  }
+}
+
+function goToTop() {
+  carousel.to(0);
+  activeDraggies.forEach((d) => d.destroy());
+  activeDraggies = [];
+}
+
+// ---------------------------------------------------------------------------
+// Multiple-choice quiz – formerly "test2"
+// ---------------------------------------------------------------------------
+
+class Choice {
+  /**
+   * @param {string} en
+   * @param {string} jaDisplay   Comma-joined meanings for display
+   * @param {string[]} jaParts   Individual meaning parts
+   * @param {boolean} isAnswer
+   */
+  constructor(en, jaDisplay, jaParts, isAnswer) {
+    this.en = en;
+    this.ja = jaDisplay;
+    this.desc = jaParts;
+    this.isAnswer = isAnswer;
+  }
 }
 
 function getRandomInt(max) {
   return Math.floor(Math.random() * max);
 }
 
-function setProblems(method, targetState) {
-  test1method = method;
-  const problems = getTargetStateProblems(targetState);
-  const dragZone = document.getElementById("dragZone");
-  const lemmas = [...dragZone.children];
-  const test1noneed = document.getElementById("test1noneed");
-  lemmas.forEach((lemma, i) => {
-    if (i >= problems.length) {
-      test1noneed.appendChild(lemma);
-    } else {
-      addDragEvent(lemma, problems[i]);
-    }
-  });
-}
-
-function getTargetStateProblems(targetState) {
-  const problems = [];
-  enjaList.some((enja) => {
-    if (enja[2] && enja[2].slice(-1) == targetState) {
-      problems.push(enja);
-      if (problems.length >= maxTestLength) {
-        return true;
-      }
-    }
-  });
-  return problems;
-}
-
-function getUnlearnedProblems() {
-  const result = [];
-  enjaList.some((p) => {
-    if (!p[2]) {
-      result.push(p);
-      if (result.length >= maxTestLength) {
-        return true;
-      }
-    }
-  });
-  return result;
-}
-
-function setUnlearnedProblems() {
-  test1method = "unlearned";
-  const problems = getUnlearnedProblems();
-  const dragZone = document.getElementById("dragZone");
-  const test1noneed = document.getElementById("test1noneed");
-  [...dragZone.children].forEach((lemma, i) => {
-    if (i >= problems.length) {
-      test1noneed.appendChild(lemma);
-    } else {
-      addDragEvent(lemma, problems[i]);
-    }
-  });
-}
-
-function moveTop() {
-  carousel.to(0);
-  draggies.forEach((draggie) => {
-    draggie.destroy();
-  });
-  draggies = [];
-}
-
-function test1cleanup() {
-  document.getElementById("test1moveTop").classList.add("d-none");
-  const dragZone = document.getElementById("dragZone");
-  const test1known = document.getElementById("test1known");
-  const test1learning = document.getElementById("test1learning");
-  const test1noneed = document.getElementById("test1noneed");
-  const movedLemma = [...test1known.lastElementChild.children]
-    .concat([...test1learning.lastElementChild.children])
-    .concat([...test1noneed.children]);
-  movedLemma.forEach((lemma) => {
-    dragZone.appendChild(lemma);
-  });
-  carousel.to(1);
-}
-
-function test1(type) {
-  test1cleanup();
-  switch (type) {
-    case "known":
-      return setProblems("known", "o");
-    case "unlearned":
-      return setUnlearnedProblems();
-    case "learning":
-      return setProblems("learning", "x");
+function shuffle(array) {
+  const arr = array.slice();
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
   }
+  return arr;
 }
 
-class Choice {
-  constructor(en, ja, desc, isAnswer) {
-    this.en = en;
-    this.ja = ja;
-    this.desc = desc;
-    this.isAnswer = isAnswer;
-  }
+function createChoice(entry, isAnswer) {
+  const parts = entry[1].split("|");
+  const shuffled = shuffle(parts);
+  const display = shuffled.slice(0, 3).join(", ");
+  return new Choice(entry[0], display, parts, isAnswer);
 }
 
-function test2selectAnswers(type, progress) {
-  const tmpProblems = enjaList.concat();
-  switch (type) {
-    case "all": {
-      shuffle(tmpProblems);
-      return tmpProblems.slice(0, maxTestLength);
-    }
-    case "learning": {
-      const target = tmpProblems.filter((enja) =>
-        enja[2] && enja[2].slice(-1) == "x"
-      );
-      if (target.length < maxTestLength) {
-        return target;
-      } else {
-        return target.slice(0, maxTestLength);
-      }
-    }
-    default: {
-      const range = progress.dataset.range;
-      document.getElementById("currRange").textContent = range;
-      const [from, to] = range.split("-").map((x) => Number(x));
-      const levelFrom = level - (to - from + 1) * 10;
-      const problemFrom = from - levelFrom - 1;
-      const problemTo = to - levelFrom;
-      const answers = tmpProblems.slice(problemFrom, problemTo);
-      return shuffle(answers).slice(0, maxTestLength);
-    }
-  }
-}
+function generateDistractors(answerEntry) {
+  const choices = [createChoice(answerEntry, true)];
 
-function test2generateProblems(type, progress) {
-  const answers = test2selectAnswers(type, progress);
-  testLength = answers.length;
-  const problems = [];
-  answers.forEach((answer) => {
-    const choices = test2generateChoices(answer);
-    problems.push(choices);
-  });
-  return problems;
-}
+  while (choices.length < 4) {
+    const candidate = wordList[getRandomInt(wordList.length)];
+    if (candidate[0] === answerEntry[0]) continue;
 
-function generateChoice(enja, isAnswer) {
-  const arr = enja[1].split("|");
-  shuffle(arr);
-  const ja = arr.slice(0, 3).join(", ");
-  const [en, desc] = enja;
-  return new Choice(en, ja, desc.split("|"), isAnswer);
-}
-
-function test2generateChoices(answer) {
-  const choices = [generateChoice(answer, true)];
-  while (choices.length != 4) {
-    const enja = enjaList[getRandomInt(enjaList.length)];
-    if (enja[0] != answer[0]) {
-      const candidate = generateChoice(enja, false);
-      if (choices.every((c) => !c.desc.includes(candidate.ja))) { // 同じ意味がないとき
-        choices.push(candidate);
-      }
+    const choice = createChoice(candidate, false);
+    // Avoid identical meaning sets
+    const alreadyHas = choices.some((c) =>
+      c.desc.some((d) => choice.desc.includes(d))
+    );
+    if (!alreadyHas) {
+      choices.push(choice);
     }
   }
   return choices;
 }
 
-function shuffle(array) {
-  let currentIndex = array.length, temporaryValue, randomIndex;
-  while (0 !== currentIndex) {
-    randomIndex = Math.floor(Math.random() * currentIndex);
-    currentIndex -= 1;
-    temporaryValue = array[currentIndex];
-    array[currentIndex] = array[randomIndex];
-    array[randomIndex] = temporaryValue;
+/**
+ * Select which words become quiz answers.
+ * @param {"all"|"learning"|"seq"} type
+ * @param {HTMLProgressElement} [progressEl]
+ */
+function selectQuizAnswers(type, progressEl) {
+  const pool = wordList.slice();
+
+  switch (type) {
+    case "all":
+      return shuffle(pool).slice(0, MAX_QUIZ_LENGTH);
+
+    case "learning": {
+      const learning = pool.filter(
+        (e) => e[2] && e[2].slice(-1) === "x",
+      );
+      return learning.length <= MAX_QUIZ_LENGTH
+        ? learning
+        : learning.slice(0, MAX_QUIZ_LENGTH);
+    }
+
+    default: {
+      // Sequential range from a progress bar
+      const range = progressEl.dataset.range;
+      document.getElementById("currRange").textContent = range;
+      const [from, to] = range.split("-").map(Number);
+      const levelFrom = currentLevel - (to - from + 1) * 10;
+      const start = from - levelFrom - 1;
+      const end = to - levelFrom;
+      const slice = pool.slice(start, end);
+      return shuffle(slice).slice(0, MAX_QUIZ_LENGTH);
+    }
   }
-  return array;
 }
 
-function test2setButtons(eiwa, buttons, choices) {
-  if (eiwa) {
+function buildQuizProblems(type, progressEl) {
+  const answers = selectQuizAnswers(type, progressEl);
+  quizLength = answers.length;
+  return answers.map((answer) => generateDistractors(answer));
+}
+
+function getResultRows() {
+  const rows1 = [
+    ...document.getElementById("test2table1").getElementsByTagName("tr"),
+  ];
+  const rows2 = [
+    ...document.getElementById("test2table2").getElementsByTagName("tr"),
+  ];
+  return rows1.concat(rows2);
+}
+
+function setResultRow(index, choices) {
+  const row = getResultRows()[index - 1];
+  const cells = row.children;
+  cells[0].firstChild.textContent = "🔊";
+  cells[1].textContent = choices[0].en;
+  cells[2].textContent = choices[0].desc.join(", ");
+}
+
+function clearResultRows() {
+  for (const row of getResultRows()) {
+    const cells = row.children;
+    cells[0].firstChild.textContent = "";
+    cells[1].textContent = "";
+    cells[2].textContent = "";
+  }
+}
+
+/**
+ * @param {boolean} englishToJapanese
+ * @param {HTMLElement[]} buttons
+ * @param {Choice[]} choices
+ */
+function setQuizButtons(englishToJapanese, buttons, choices) {
+  if (englishToJapanese) {
     document.getElementById("test2lemma").textContent = choices[0].en;
-    loopVoice(choices[0].en, 3);
+    speakEnglish(choices[0].en, 3);
   } else {
     const ja = choices[0].ja.replace(/［[^［]*］/g, "");
     document.getElementById("test2lemma").textContent = ja;
   }
-  shuffle(choices).forEach((choice, i) => {
+
+  const shuffled = shuffle(choices);
+  shuffled.forEach((choice, i) => {
     buttons[i].classList.remove("text-danger");
-    if (eiwa) {
-      const ja = choice.ja.replace(/［[^［]*］/g, "");
-      buttons[i].textContent = ja;
+    if (englishToJapanese) {
+      buttons[i].textContent = choice.ja.replace(/［[^［]*］/g, "");
     } else {
       buttons[i].textContent = choice.en;
     }
@@ -747,306 +915,294 @@ function test2setButtons(eiwa, buttons, choices) {
   });
 }
 
-function test2getTrs() {
-  const trs1 = [
-    ...document.getElementById("test2table1").getElementsByTagName("tr"),
-  ];
-  const trs2 = [
-    ...document.getElementById("test2table2").getElementsByTagName("tr"),
-  ];
-  return trs1.concat(trs2);
-}
+function startQuiz(type, progressEl) {
+  const rows = getResultRows();
+  rows.forEach((row) => row.classList.remove("table-danger"));
 
-function test2setResult(count, choices) {
-  const trs = test2getTrs();
-  const tr = trs[count - 1];
-  const tds = tr.children;
-  tds[0].firstChild.textContent = "🔊";
-  tds[1].textContent = choices[0].en;
-  tds[2].textContent = choices[0].desc;
-}
+  quizProblems = buildQuizProblems(type, progressEl);
+  if (quizProblems.length === 0) return;
 
-function test2cleanResult() {
-  const trs = test2getTrs();
-  trs.forEach((tr) => {
-    const tds = tr.children;
-    tds[0].firstChild.textContent = "";
-    tds[1].textContent = "";
-    tds[2].textContent = "";
-  });
-}
+  quizQuestionIndex = 1;
+  quizScore = 0;
 
-function test2all() {
-  test2base("all");
-}
-
-function test2learning() {
-  test2base("learning");
-}
-
-function test2seq(event) {
-  test2base("seq", event.currentTarget);
-}
-
-function test2base(type, progress) {
-  const results = test2getTrs();
-  results.forEach((result) => {
-    result.classList.remove("table-danger");
-  });
-  test2problems = test2generateProblems(type, progress);
-  if (test2problems.length == 0) return;
-  test2count = 1;
-  test2score = 0;
   const buttons = [...document.getElementById("choices").children];
-  const eiwa = document.getElementById("testType1").checked;
-  test2cleanResult();
-  test2setResult(test2count, test2problems[0]);
-  test2setButtons(eiwa, buttons, test2problems[0]);
-  if (eiwa) {
-    document.getElementById("test2voice").classList.remove("d-none");
+  const englishToJapanese = document.getElementById("testType1").checked;
+
+  clearResultRows();
+  setResultRow(quizQuestionIndex, quizProblems[0]);
+  setQuizButtons(englishToJapanese, buttons, quizProblems[0]);
+
+  const voiceBtn = document.getElementById("test2voice");
+  if (englishToJapanese) {
+    voiceBtn.classList.remove("d-none");
   } else {
-    document.getElementById("test2voice").classList.add("d-none");
+    voiceBtn.classList.add("d-none");
   }
+
   carousel.to(2);
 }
 
-function test2countScore() {
+function isCurrentAnswerCorrect() {
   const buttons = [...document.getElementById("choices").children];
   return buttons.every((b) => !b.classList.contains("text-danger"));
 }
 
-function test2moveTop() {
-  putIndex();
-  moveTop();
-}
+/**
+ * Persist the result of one quiz answer and update counters / progress.
+ * @param {string} lemma
+ * @param {boolean} isCorrect
+ */
+async function recordQuizAnswer(lemma, isCorrect) {
+  const index = lemmaIndexMap.get(lemma);
+  let state = wordList[index][2];
+  let knownDelta = 0;
+  let unlearnedDelta = 0;
+  let learningDelta = 0;
 
-async function test2put(lemma, isCorrect) {
-  const lemmaPos = enjaList.findIndex((enja) => enja[0] == lemma);
-  let state = enjaList[lemmaPos][2];
-  let currentState;
-  let known = 0, unlearned = 0, learning = 0;
   if (isCorrect) {
-    currentState = "o";
-    updateEnjaListState(lemmaPos, currentState);
+    appendInMemoryMark(index, "o");
     if (!state) {
-      unlearned -= 1;
-      known += 1;
-      updateProgress(lemmaPos, 1);
-    } else if (state.slice(-1) == "x") {
-      learning -= 1;
-      known += 1;
-      updateProgress(lemmaPos, 1);
+      unlearnedDelta = -1;
+      knownDelta = 1;
+      updateSingleProgressBar(index, 1);
+    } else if (state.slice(-1) === "x") {
+      learningDelta = -1;
+      knownDelta = 1;
+      updateSingleProgressBar(index, 1);
     }
   } else {
-    currentState = "x";
-    updateEnjaListState(lemmaPos, currentState);
+    appendInMemoryMark(index, "x");
     if (!state) {
-      unlearned -= 1;
-      learning += 1;
-    } else if (state.slice(-1) == "o") {
-      known -= 1;
-      learning += 1;
-      updateProgress(lemmaPos, -1);
+      unlearnedDelta = -1;
+      learningDelta = 1;
+    } else if (state.slice(-1) === "o") {
+      knownDelta = -1;
+      learningDelta = 1;
+      updateSingleProgressBar(index, -1);
     }
   }
-  const db = await openDB();
-  state ? state += currentState : state = currentState;
-  putWordState(db, lemma, state);
-  updatePlans(known, unlearned, learning);
+
+  const db = await openDatabase();
+  const newState = state
+    ? state + (isCorrect ? "o" : "x")
+    : (isCorrect ? "o" : "x");
+  putWordState(db, lemma, newState);
+  applyCounterDeltas(knownDelta, unlearnedDelta, learningDelta);
 }
 
-async function test2select(event) {
+async function onQuizChoiceClick(event) {
   const buttons = [...document.getElementById("choices").children];
-  const choices = test2problems[test2count - 1];
-  const eiwa = document.getElementById("testType1").checked;
+  const choices = quizProblems[quizQuestionIndex - 1];
+  const englishToJapanese = document.getElementById("testType1").checked;
+
   if (event.target.dataset.answer) {
-    test2count += 1;
-    const isCorrect = test2countScore();
-    test2score += isCorrect;
+    // Correct choice
+    quizQuestionIndex += 1;
+    const isCorrect = isCurrentAnswerCorrect();
+    quizScore += isCorrect ? 1 : 0;
     playAudio("correct", 0.3);
+
     const answer = choices.find((c) => c.isAnswer);
     event.target.textContent = "⭕ " + answer.ja;
-    await test2put(answer.en, isCorrect);
-    if (test2count > testLength) {
-      document.getElementById("score").textContent = test2score;
-      document.getElementById("testLength").textContent = testLength;
+    await recordQuizAnswer(answer.en, isCorrect);
+
+    if (quizQuestionIndex > quizLength) {
+      document.getElementById("score").textContent = quizScore;
+      document.getElementById("testLength").textContent = quizLength;
       carousel.to(3);
     } else {
-      const nextChoices = test2problems[test2count - 1];
-      test2setResult(test2count, nextChoices);
-      test2setButtons(eiwa, buttons, nextChoices);
+      const next = quizProblems[quizQuestionIndex - 1];
+      setResultRow(quizQuestionIndex, next);
+      setQuizButtons(englishToJapanese, buttons, next);
     }
   } else {
+    // Wrong choice
     speechSynthesis.cancel();
     playAudio("incorrect", 0.3);
-    const pos = buttons.findIndex((btn) => btn == event.target);
+    const pos = buttons.findIndex((btn) => btn === event.target);
     const choice = choices[pos];
     event.target.textContent = choice.en + ": " + choice.ja;
     event.target.classList.add("text-danger");
-    const results = test2getTrs();
-    results[test2count - 1].classList.add("table-danger");
+    getResultRows()[quizQuestionIndex - 1].classList.add("table-danger");
   }
 }
 
-function countupStates() {
-  const planStates = [0, 0];
-  const progressStates = [...Array(10)].map(() => Array(2).fill(0));
-  enjaList.forEach((enja) => {
-    const [lemma, _ja, state] = enja;
-    const lemmaPos = enjaList.findIndex((p) => p[0] == lemma); // TODO: slow?
-    const progressPos = Math.floor(lemmaPos / (enjaList.length / 10));
-    if (!state) {
-      planStates[0] += 1;
-      progressStates[progressPos][0] += 1;
-    } else if (state.slice(-1) == "o") {
-      planStates[1] += 1;
-      progressStates[progressPos][1] += 1;
-    }
-  });
-  return [planStates, progressStates];
+async function finishQuiz() {
+  await saveLevelIndex();
+  goToTop();
 }
 
-function initProblemRange() {
-  let from, to;
-  const query = new URLSearchParams(location.search);
-  if (query.has("q")) {
-    [from, to] = query.get("q").split("-");
-    from = parseInt(from);
-    to = parseInt(to);
-    level = to;
+// ---------------------------------------------------------------------------
+// Dictionary search helpers
+// ---------------------------------------------------------------------------
+
+function searchByGoogle(event) {
+  event.preventDefault();
+  const input = document.getElementById("cse-search-input-box-id");
+  document.getElementById("searchResults").classList.remove("d-none");
+  const element = google.search.cse.element.getElement("searchresults-only0");
+  if (input.value === "") {
+    element.clearAllResults();
   } else {
-    from = 1, to = 200, level = 200;
+    element.execute(input.value);
   }
-  document.getElementById("levelText").textContent = getAward(level);
+}
+
+function openDictionarySearch(event) {
+  const name = event.target.id.slice(6); // remove "search" prefix
+  const lemma = document.getElementById("modal-title").textContent;
+
+  const urls = {
+    Google: `https://www.google.com/search?q=${lemma}+意味`,
+    Eijiro: `https://eow.alc.co.jp/search?q=${lemma}`,
+    Weblio1: `https://ejje.weblio.jp/content/${lemma}`,
+    DBMxNet: `https://dbmx.net/dict/search_union.cgi?q=${lemma}`,
+    Weblio2: `https://ejje.weblio.jp/sentence/content/${lemma}`,
+    ReversoContext: `https://context.reverso.net/翻訳/英語-日本語/${lemma}`,
+  };
+
+  if (urls[name]) {
+    globalThis.open(urls[name]);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Level label
+// ---------------------------------------------------------------------------
+
+function getLevelLabel(level) {
+  if (level <= 200) return "小6";
+  if (level <= 400) return "中1";
+  if (level <= 600) return "中2";
+  if (level <= 1000) return "中3";
+  if (level <= 1200) return "高1";
+  if (level <= 1600) return "高2";
+  if (level <= 2200) return "高3";
+  if (level <= 3000) return "大学生";
+  if (level <= 5000) return "社会人";
+  if (level <= 7000) return "海外中学";
+  if (level <= 9000) return "海外高校";
+  if (level <= 10000) return "海外大学";
+  if (level <= 12000) return "英語専門職";
+  if (level <= 15000) return "翻訳者";
+  if (level <= 17000) return "英語の達人";
+  if (level <= 18000) return "海外大学院";
+  if (level <= 20000) return "英語探検家";
+  if (level <= 22000) return "英語博士";
+  if (level <= 25000) return "言語研究者";
+  if (level <= 27000) return "英語画家";
+  if (level <= 28000) return "英語音楽家";
+  return "英語ist";
+}
+
+// ---------------------------------------------------------------------------
+// Initialization
+// ---------------------------------------------------------------------------
+
+function parseProblemRange() {
+  const query = new URLSearchParams(location.search);
+  let from, to;
+
+  if (query.has("q")) {
+    [from, to] = query.get("q").split("-").map(Number);
+    currentLevel = to;
+  } else {
+    from = 1;
+    to = 200;
+    currentLevel = 200;
+  }
+
+  document.getElementById("levelText").textContent = getLevelLabel(
+    currentLevel,
+  );
   document.getElementById("levelFrom").textContent = from;
   document.getElementById("levelTo").textContent = to;
   return [from, to];
 }
 
 function initFromIndexedDB() {
-  initProblemRange();
-  loadEnjaListFromIndexedDB(level, () => {
-    const [planStates, progressStates] = countupStates();
-    loadPlans(planStates);
-    loadProgresses(progressStates);
+  parseProblemRange();
+  loadWordList(currentLevel, () => {
+    const [planState, segmentStates] = countStates();
+    loadPlanCounters(planState);
+    loadProgressBars(segmentStates);
   });
 }
 
-function getAward(level) {
-  switch (true) {
-    case level <= 200:
-      return "小6";
-    case level <= 400:
-      return "中1";
-    case level <= 600:
-      return "中2";
-    case level <= 1000:
-      return "中3";
-    case level <= 1200:
-      return "高1";
-    case level <= 1600:
-      return "高2";
-    case level <= 2200:
-      return "高3";
-    case level <= 3000:
-      return "大学生";
-    case level <= 5000:
-      return "社会人";
-    case level <= 7000:
-      return "海外中学";
-    case level <= 9000:
-      return "海外高校";
-    case level <= 10000:
-      return "海外大学";
-    case level <= 12000:
-      return "英語専門職";
-    case level <= 15000:
-      return "翻訳者";
-    case level <= 17000:
-      return "英語の達人";
-    case level <= 18000:
-      return "海外大学院";
-    case level <= 20000:
-      return "英語探検家";
-    case level <= 22000:
-      return "英語博士";
-    case level <= 25000:
-      return "言語研究者";
-    case level <= 27000:
-      return "英語画家";
-    case level <= 28000:
-      return "英語音楽家";
-    default:
-      return "英語ist";
-  }
-}
+// ---------------------------------------------------------------------------
+// Event wiring
+// ---------------------------------------------------------------------------
 
-// function createPlan(from, to) {
-//   const planBox = document.createElement("plan-box").shadowRoot;
-//   const a = planBox.querySelector("a");
-//   a.href = `/vocabee/drill/?q=${from}-${to}`;
-//   a.textContent = to;
-//   const progress = planBox.querySelector("progress");
-//   progress.id = "progress" + to;
-//   const award = planBox.querySelector("td:nth-child(2)");
-//   award.textContent = getAward(to);
-//   return planBox;
-// }
+loadVoices();
+loadConfig();
+initFromIndexedDB();
 
 document.getElementById("voice").onclick = toggleVoice;
 document.getElementById("toggleDarkMode").onclick = toggleDarkMode;
-document.getElementById("test1moveTop").onclick = test1moveTop;
+document.getElementById("test1moveTop").onclick = finishClassification;
 document.getElementById("searchByGoogle").onclick = searchByGoogle;
-document.getElementById("searchGoogle").onclick = search;
-document.getElementById("searchEijiro").onclick = search;
-document.getElementById("searchWeblio1").onclick = search;
-document.getElementById("searchWeblio2").onclick = search;
-document.getElementById("searchDBMxNet").onclick = search;
-document.getElementById("searchReversoContext").onclick = search;
-document.getElementById("knownButton").onclick = () => {
-  test1("known");
-};
-document.getElementById("unlearnedButton").onclick = () => {
-  test1("unlearned");
-};
-document.getElementById("learningButton").onclick = () => {
-  test1("learning");
-};
-document.getElementById("test2moveTop").onclick = test2moveTop;
-document.getElementById("test2all").onclick = test2all;
-document.getElementById("test2learning").onclick = test2learning;
+document.getElementById("cse-search-box-form-id").onsubmit = searchByGoogle;
+
+[
+  "searchGoogle",
+  "searchEijiro",
+  "searchWeblio1",
+  "searchWeblio2",
+  "searchDBMxNet",
+  "searchReversoContext",
+].forEach((id) => {
+  document.getElementById(id).onclick = openDictionarySearch;
+});
+
+document.getElementById("knownButton").onclick = () =>
+  startClassification("known");
+document.getElementById("unlearnedButton").onclick = () =>
+  startClassification("unlearned");
+document.getElementById("learningButton").onclick = () =>
+  startClassification("learning");
+
+document.getElementById("test2moveTop").onclick = finishQuiz;
+document.getElementById("test2all").onclick = () => startQuiz("all");
+document.getElementById("test2learning").onclick = () => startQuiz("learning");
+
 [...document.getElementsByClassName("moveTop")].forEach((btn) => {
-  btn.onclick = moveTop;
+  btn.onclick = goToTop;
 });
+
 [...document.getElementById("choices").children].forEach((btn) => {
-  btn.onclick = test2select;
+  btn.onclick = onQuizChoiceClick;
 });
-for (let i = 0; i < progresses.length; i++) {
-  progresses[i].onclick = test2seq;
+
+for (let i = 0; i < progressBars.length; i++) {
+  progressBars[i].onclick = (event) => startQuiz("seq", event.currentTarget);
 }
+
 modalNode.addEventListener("shown.bs.modal", () => {
-  const obj = document.getElementById("modal-voice");
-  const en = obj.previousElementSibling.textContent;
+  const voiceBtn = document.getElementById("modal-voice");
+  const en = voiceBtn.previousElementSibling.textContent;
   document.getElementById("cse-search-input-box-id").value = en;
   document.getElementById("searchResults").classList.add("d-none");
-  if (localStorage.getItem("voice") != 0) {
-    loopVoice(en, 3);
+  if (localStorage.getItem("voice") !== "0") {
+    speakEnglish(en, 3);
   }
 });
+
 document.getElementById("test2voice").onclick = (event) => {
   const text = event.target.previousElementSibling.textContent;
-  loopVoice(text, 3);
+  speakEnglish(text, 3);
 };
+
 document.getElementById("modal-voice").onclick = (event) => {
   const text = event.target.previousElementSibling.textContent;
-  loopVoice(text, 3);
+  speakEnglish(text, 3);
 };
-test2getTrs().forEach((tr) => {
-  const tds = tr.children;
-  const button = tds[0].firstChild;
+
+getResultRows().forEach((row) => {
+  const button = row.children[0].firstChild;
   button.onclick = () => {
-    loopVoice(tds[1].textContent, 1);
+    speakEnglish(row.children[1].textContent, 1);
   };
 });
+
 document.addEventListener("click", unlockAudio, { once: true });
 document.addEventListener("keydown", unlockAudio, { once: true });
