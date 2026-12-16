@@ -909,6 +909,9 @@ function setQuizButtons(englishToJapanese, buttons, choices) {
   const shuffled = shuffle(choices);
   shuffled.forEach((choice, i) => {
     buttons[i].classList.remove("text-danger");
+    // Remember which choice this button shows; the display order is
+    // shuffled, so the button position does not index into `choices`.
+    buttons[i].dataset.choiceIndex = String(choices.indexOf(choice));
     if (englishToJapanese) {
       buttons[i].textContent = choice.ja.replace(/［[^［]*］/g, "");
     } else {
@@ -1147,9 +1150,10 @@ async function onQuizChoiceClick(event) {
   } else {
     speechSynthesis.cancel();
     playAudio("incorrect", 0.3);
-    const pos = buttons.findIndex((btn) => btn === event.target);
-    const choice = choices[pos];
-    event.target.textContent = choice.en + ": " + choice.ja;
+    const choice = choices[Number(event.target.dataset.choiceIndex)];
+    if (choice) {
+      event.target.textContent = choice.en + ": " + choice.ja;
+    }
     event.target.classList.add("text-danger");
     getResultRows()[quizQuestionIndex - 1].classList.add("table-danger");
   }
