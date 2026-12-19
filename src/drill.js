@@ -1272,11 +1272,7 @@ function dailyStats(log, key) {
  */
 function streakDays(log, today = new Date()) {
   const days = new Set(log.map((e) => e.d));
-  const cursor = new Date(
-    today.getFullYear(),
-    today.getMonth(),
-    today.getDate(),
-  );
+  const cursor = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   if (!days.has(dateKey(cursor))) cursor.setDate(cursor.getDate() - 1);
   let streak = 0;
   while (days.has(dateKey(cursor))) {
@@ -1365,27 +1361,8 @@ let dailyCardStats = {
  * curated hues, later bands rotate by a fixed step.
  */
 const LEVEL_BAND_LIMITS = [
-  200,
-  400,
-  600,
-  1000,
-  1200,
-  1600,
-  2200,
-  3000,
-  5000,
-  7000,
-  9000,
-  10000,
-  12000,
-  15000,
-  17000,
-  18000,
-  20000,
-  22000,
-  25000,
-  27000,
-  28000,
+  200, 400, 600, 1000, 1200, 1600, 2200, 3000, 5000, 7000, 9000,
+  10000, 12000, 15000, 17000, 18000, 20000, 22000, 25000, 27000, 28000,
 ];
 
 function levelBandIndex(level) {
@@ -1397,17 +1374,9 @@ function hslToHex(h, s, l) {
   const c = (1 - Math.abs(2 * l - 1)) * s;
   const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
   const m = l - c / 2;
-  const [r, g, b] = h < 60
-    ? [c, x, 0]
-    : h < 120
-    ? [x, c, 0]
-    : h < 180
-    ? [0, c, x]
-    : h < 240
-    ? [0, x, c]
-    : h < 300
-    ? [x, 0, c]
-    : [c, 0, x];
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0]
+    : h < 180 ? [0, c, x] : h < 240 ? [0, x, c]
+    : h < 300 ? [x, 0, c] : [c, 0, x];
   const hex = (v) => Math.round((v + m) * 255).toString(16).padStart(2, "0");
   return `#${hex(r)}${hex(g)}${hex(b)}`;
 }
@@ -1418,8 +1387,7 @@ function levelPalette(level) {
   const band = levelBandIndex(level);
   const hue = band < earlyHues.length
     ? earlyHues[band]
-    : (earlyHues[earlyHues.length - 1] + (band - earlyHues.length + 1) * 137) %
-      360;
+    : (earlyHues[earlyHues.length - 1] + (band - earlyHues.length + 1) * 137) % 360;
   return {
     disc: [
       hslToHex(hue, 0.62, 0.46),
@@ -1432,15 +1400,7 @@ function levelPalette(level) {
   };
 }
 
-function drawClearMedal(
-  ctx,
-  cx,
-  cy,
-  r,
-  label,
-  font,
-  palette = levelPalette(200),
-) {
+function drawClearMedal(ctx, cx, cy, r, label, font, palette = levelPalette(200)) {
   // Outer gold rim with a beaded edge.
   const rim = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
   rim.addColorStop(0, "#ffe9a3");
@@ -1456,24 +1416,11 @@ function drawClearMedal(
   for (let i = 0; i < beads; i++) {
     const a = (i / beads) * Math.PI * 2;
     ctx.beginPath();
-    ctx.arc(
-      cx + Math.cos(a) * r * 0.93,
-      cy + Math.sin(a) * r * 0.93,
-      r * 0.028,
-      0,
-      Math.PI * 2,
-    );
+    ctx.arc(cx + Math.cos(a) * r * 0.93, cy + Math.sin(a) * r * 0.93, r * 0.028, 0, Math.PI * 2);
     ctx.fill();
   }
   // Deep red inner disc with a soft highlight.
-  const disc = ctx.createRadialGradient(
-    cx - r * 0.3,
-    cy - r * 0.35,
-    r * 0.1,
-    cx,
-    cy,
-    r * 0.85,
-  );
+  const disc = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.35, r * 0.1, cx, cy, r * 0.85);
   disc.addColorStop(0, palette.disc[0]);
   disc.addColorStop(0.55, palette.disc[1]);
   disc.addColorStop(1, palette.disc[2]);
@@ -1509,13 +1456,7 @@ function drawClearMedal(
       const angle = Math.PI * (0.82 - t * 0.68) * side + Math.PI / 2;
       const lx = cx + Math.cos(angle) * r * 0.66;
       const ly = cy + Math.sin(angle) * r * 0.66;
-      leaf(
-        lx,
-        ly,
-        angle + (side > 0 ? 0.55 : Math.PI - 0.55),
-        r * 0.3,
-        r * 0.085,
-      );
+      leaf(lx, ly, angle + (side > 0 ? 0.55 : Math.PI - 0.55), r * 0.3, r * 0.085);
       const a2 = angle - side * 0.13;
       leaf(
         cx + Math.cos(a2) * r * 0.58,
@@ -1538,12 +1479,7 @@ function drawClearMedal(
   ctx.fill();
 
   // Crown: band, three spikes with ball tips, center gem.
-  const crownGold = ctx.createLinearGradient(
-    cx,
-    cy - r * 0.4,
-    cx,
-    cy + r * 0.3,
-  );
+  const crownGold = ctx.createLinearGradient(cx, cy - r * 0.4, cx, cy + r * 0.3);
   crownGold.addColorStop(0, "#ffe9a3");
   crownGold.addColorStop(0.6, "#f2c94c");
   crownGold.addColorStop(1, "#c98a10");
@@ -1567,13 +1503,7 @@ function drawClearMedal(
   ctx.fillStyle = crownGold;
   for (const dx of [-w / 2, 0, w / 2]) {
     ctx.beginPath();
-    ctx.arc(
-      cx + dx,
-      dx === 0 ? topY - r * 0.13 : topY + r * 0.05,
-      r * 0.045,
-      0,
-      Math.PI * 2,
-    );
+    ctx.arc(cx + dx, dx === 0 ? topY - r * 0.13 : topY + r * 0.05, r * 0.045, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.fillStyle = palette.disc[0];
@@ -1600,25 +1530,13 @@ function drawClearMedal(
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.clip();
-  const shine = ctx.createLinearGradient(
-    cx - r,
-    cy - r,
-    cx + r * 0.4,
-    cy + r * 0.4,
-  );
+  const shine = ctx.createLinearGradient(cx - r, cy - r, cx + r * 0.4, cy + r * 0.4);
   shine.addColorStop(0, "rgba(255,255,255,0.55)");
   shine.addColorStop(0.35, "rgba(255,255,255,0.18)");
   shine.addColorStop(0.55, "rgba(255,255,255,0)");
   ctx.fillStyle = shine;
   ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
-  const glint = ctx.createRadialGradient(
-    cx - r * 0.55,
-    cy - r * 0.6,
-    0,
-    cx - r * 0.55,
-    cy - r * 0.6,
-    r * 0.5,
-  );
+  const glint = ctx.createRadialGradient(cx - r * 0.55, cy - r * 0.6, 0, cx - r * 0.55, cy - r * 0.6, r * 0.5);
   glint.addColorStop(0, "rgba(255,255,255,0.75)");
   glint.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = glint;
@@ -1688,17 +1606,7 @@ function drawDailyCard() {
   const textBlue = "#2f6db3";
 
   const palette = levelPalette(currentLevel);
-  const bg = ctx.createRadialGradient(
-    CARD_WIDTH / 2,
-    268,
-    80,
-    CARD_WIDTH / 2,
-    268,
-    760,
-  );
-  bg.addColorStop(0, palette.bgDark[0]);
-  bg.addColorStop(1, palette.bgDark[1]);
-  ctx.fillStyle = bg;
+  ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
   // Border so the white card keeps its edge on a white timeline.
   ctx.strokeStyle = "#d0d7de";
@@ -1720,9 +1628,8 @@ function drawDailyCard() {
   const now = new Date();
   const log = loadAnswerLog();
   const weekday = "日月火水木金土"[now.getDay()];
-  const dateLabel = `${now.getFullYear()}年${
-    now.getMonth() + 1
-  }月${now.getDate()}日\u2009(${weekday})`;
+  const dateLabel =
+    `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日\u2009(${weekday})`;
   ctx.font = font(600, 36);
   ctx.fillStyle = ink;
   ctx.fillText(
@@ -1807,15 +1714,7 @@ function drawDailyCard() {
 
   // Milestone stamp in the blank right of 今日解いた.
   if (milestones.length > 0 && milestones[0].id === "clear") {
-    drawClearMedal(
-      ctx,
-      408,
-      238,
-      72,
-      "LEVEL CLEAR!",
-      font,
-      levelPalette(currentLevel),
-    );
+    drawClearMedal(ctx, 408, 238, 72, "LEVEL CLEAR!", font, levelPalette(currentLevel));
   } else if (milestones.length > 0) {
     const top = milestones[0];
     const stampLabel = top.label;
@@ -1994,12 +1893,7 @@ function drawMilestoneCard(milestone, dateLabel) {
   const green = "#1a7f37";
   const palette = levelPalette(currentLevel);
   const bg = ctx.createRadialGradient(
-    CARD_WIDTH / 2,
-    268,
-    80,
-    CARD_WIDTH / 2,
-    268,
-    760,
+    CARD_WIDTH / 2, 268, 80, CARD_WIDTH / 2, 268, 760,
   );
   bg.addColorStop(0, palette.bgDark[0]);
   bg.addColorStop(1, palette.bgDark[1]);
@@ -2033,13 +1927,7 @@ function drawMilestoneCard(milestone, dateLabel) {
     ctx.fill();
   }
   ctx.restore();
-  const confettiColors = [
-    "#30a14e",
-    "#54aeff",
-    "#f2c94c",
-    "#ff8182",
-    "#ffffff",
-  ];
+  const confettiColors = ["#30a14e", "#54aeff", "#f2c94c", "#ff8182", "#ffffff"];
   // Random on every display, so each person's card differs; pieces
   // avoid the title, the badge, and the date/level/URL lines.
   const inBadge = (x, y) => {
@@ -2309,6 +2197,7 @@ function initFromIndexedDB() {
   });
 }
 
+
 // ---------------------------------------------------------------------------
 // Test print sheet
 // ---------------------------------------------------------------------------
@@ -2402,23 +2291,20 @@ function refreshSheetChunks() {
   const perInput = document.getElementById("sheetPer");
   const chunkSelect = document.getElementById("sheetChunk");
   if (!perInput || !chunkSelect || wordList.length === 0) return;
-  const levelFrom = Number(document.getElementById("levelFrom").textContent) ||
-    1;
+  const levelFrom = Number(document.getElementById("levelFrom").textContent) || 1;
   const chunks = sheetChunks(wordList.length, Number(perInput.value));
   const prev = chunkSelect.value || "all";
   chunkSelect.textContent = "";
   const allOption = document.createElement("option");
   allOption.value = "all";
-  allOption.textContent = `全範囲（${levelFrom}-${
-    levelFrom + wordList.length - 1
-  }）`;
+  allOption.textContent =
+    `全範囲（${levelFrom}-${levelFrom + wordList.length - 1}）`;
   chunkSelect.appendChild(allOption);
   chunks.forEach((chunk, i) => {
     const option = document.createElement("option");
     option.value = String(i);
-    option.textContent = `第${i + 1}回（${levelFrom + chunk.start}-${
-      levelFrom + chunk.end - 1
-    }）`;
+    option.textContent =
+      `第${i + 1}回（${levelFrom + chunk.start}-${levelFrom + chunk.end - 1}）`;
     chunkSelect.appendChild(option);
   });
   chunkSelect.value = prev === "all"
@@ -2434,8 +2320,7 @@ function buildPrintSheet() {
   const shuffleOn = document.getElementById("sheetShuffle").checked;
   const withAnswers = document.getElementById("sheetAnswers").checked;
   const englishToJapanese = document.getElementById("testType1").checked;
-  const levelFrom = Number(document.getElementById("levelFrom").textContent) ||
-    1;
+  const levelFrom = Number(document.getElementById("levelFrom").textContent) || 1;
   const levelTo = document.getElementById("levelTo").textContent;
   const levelText = getLevelLabel(currentLevel);
   const now = new Date();
@@ -2461,9 +2346,7 @@ function buildPrintSheet() {
 
   const prompts = sheets.flatMap(({ items }) =>
     items.map((entry) =>
-      englishToJapanese ? displayEn(entry[0]) : displayJa(entry[1])
-    )
-  );
+      englishToJapanese ? displayEn(entry[0]) : displayJa(entry[1])));
   const promptCol = `${promptColumnEm(prompts)}em`;
 
   const header = document.getElementById("printHeader");
@@ -2472,9 +2355,7 @@ function buildPrintSheet() {
   headerLeft.textContent = "英単語 Vocabee テストプリント";
   const headerRight = document.createElement("span");
   headerRight.textContent =
-    `${levelFrom}-${levelTo}・${levelText}水準 ${headerRange} ${
-      englishToJapanese ? "英和" : "和英"
-    }`;
+    `${levelFrom}-${levelTo}・${levelText}水準 ${headerRange} ${englishToJapanese ? "英和" : "和英"}`;
   header.append(headerLeft, headerRight);
   const footer = document.getElementById("printFooter");
   footer.textContent = "";
