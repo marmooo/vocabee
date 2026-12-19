@@ -94,38 +94,48 @@
         min-width: 0;
         white-space: nowrap;
       }
-      .daily-card-wrap {
-        flex: 0 1 auto;
-        min-width: 0;
-        margin: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 0.75rem;
-      }
       .streak-text {
         color: #1a7f37;
         font-weight: 600;
         margin-top: 0.25rem;
         white-space: nowrap;
       }
-      .daily-card-buttons {
+      /* Daily card beside the level hero box, outside it, at the
+         same height as the box (bigger by the box padding).
+         Buttons in one row under the pair. */
+      .level-row {
         display: flex;
-        flex-direction: column;
-        gap: 0.5rem;
+        align-items: stretch;
+        gap: 0.75rem;
+        margin-bottom: 0.5rem;
+        /* No taller than the text-only hero box. */
+        height: 9rem;
       }
-      /* Small thumbnail: 112px tall + p-4 padding (48px) = 160px,
-         no taller than the original text-only hero (~166px).
-         The saved PNG stays full 1200x630. */
+      .level-row .level-hero {
+        flex: 1 1 auto;
+        margin-bottom: 0;
+      }
+      .daily-card-wrap {
+        flex: 0 1 auto;
+        min-width: 0;
+        display: flex;
+        margin: 0;
+      }
       #dailyCard {
-        height: 112px;
+        height: 100%;
         width: auto;
         max-width: 100%;
+        object-fit: contain;
         border-radius: 0.5rem;
       }
-      /* Phones: keep the card beside the level text instead of below it.
-         360px screen: hero padding 24px + text ~150px + gap 8px
-         + card 145px wide (76px tall) fits without wrapping. */
+      .daily-card-buttons {
+        display: flex;
+        flex-direction: row;
+        justify-content: flex-end;
+        gap: 0.5rem;
+        margin-bottom: 1rem;
+      }
+      /* Phones: smaller level text so it stays on one line. */
       @media (max-width: 576px) {
         .level-hero {
           flex-wrap: nowrap;
@@ -137,13 +147,6 @@
         }
         .level-hero-text div {
           font-size: 0.82rem;
-        }
-        .daily-card-wrap {
-          flex-direction: column;
-          gap: 0.4rem;
-        }
-        #dailyCard {
-          height: 76px;
         }
         .streak-text {
         color: #1a7f37;
@@ -261,20 +264,22 @@
             <pre><code>sudo apt install speech-dispatcher
 sudo apt install festival speech-dispatcher-festival</code></pre>
           </div>
+          <div class="level-row">
           <div class="alert alert-dark p-4 level-hero">
             <div class="level-hero-text text-center">
               <h2 class="notranslate"><span id="levelFrom"></span>-<span id="levelTo"></span></h2>
               <div><span id="levelText"></span> 水準の単語です。</div>
               <div id="streakText" class="streak-text"></div>
             </div>
+          </div>
             <figure class="daily-card-wrap">
               <img id="dailyCard" alt="今日の学習カード" width="1200" height="630">
-              <figcaption class="daily-card-buttons">
-                <button id="btnShareScore" type="button" class="btn btn-sm btn-outline-primary rounded-pill" aria-label="Xで共有"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" class="me-1 align-text-bottom"><path fill="currentcolor" d="M18.9 2H22l-6.8 7.8 8 12.2h-6.3L12 14.6 5.5 22H2.3l7.3-8.4L1.8 2h6.5l4.5 6.8L18.9 2zm-1.1 18h1.7L7.3 3.9H5.5L17.8 20z"></path></svg>Xで共有</button>
-                <button id="btnSaveScore" type="button" class="btn btn-sm btn-outline-secondary rounded-pill"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" class="me-1 align-text-bottom"><path fill="currentcolor" d="M11 3h2v10.17l3.59-3.58L18 11l-6 6-6-6 1.41-1.41L11 13.17V3zM5 19h14v2H5z"></path></svg>PNG保存</button>
-              </figcaption>
             </figure>
           </div>
+              <div class="daily-card-buttons">
+                <button id="btnShareScore" type="button" class="btn btn-sm btn-outline-primary rounded-pill" aria-label="Xで共有"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" class="me-1 align-text-bottom"><path fill="currentcolor" d="M18.9 2H22l-6.8 7.8 8 12.2h-6.3L12 14.6 5.5 22H2.3l7.3-8.4L1.8 2h6.5l4.5 6.8L18.9 2zm-1.1 18h1.7L7.3 3.9H5.5L17.8 20z"></path></svg>Xで共有</button>
+                <button id="btnSaveScore" type="button" class="btn btn-sm btn-outline-secondary rounded-pill"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" class="me-1 align-text-bottom"><path fill="currentcolor" d="M11 3h2v10.17l3.59-3.58L18 11l-6 6-6-6 1.41-1.41L11 13.17V3zM5 19h14v2H5z"></path></svg>PNG保存</button>
+              </div>
           <div id="milestonePanel" class="alert alert-success d-none">
             <div class="d-flex flex-wrap align-items-center justify-content-center gap-3">
               <div class="text-center">
@@ -347,8 +352,8 @@ sudo apt install festival speech-dispatcher-festival</code></pre>
                 </div>
               </div>
               <div class="text-center py-3">
-                <button id="test2all" class="btn btn-primary btn-lg m-1" type="button">全範囲をテストする</button>
-                <button id="test2learning" class="btn btn-primary btn-lg m-1" type="button">自信なしをテストする</button>
+                <button id="test2all" class="btn btn-primary btn-lg m-1" type="button">全範囲をテスト</button>
+                <button id="test2learning" class="btn btn-primary btn-lg m-1" type="button">自信なしをテスト</button>
               </div>
               <div class="text-center pb-3">
                 <div class="mb-2">テストプリント
