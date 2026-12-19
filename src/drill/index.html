@@ -81,6 +81,73 @@
         font-size: 1.5rem;
         margin: 0;
       }
+      /* Level hero: level text on the left, daily card on the right.
+         Wraps to a single column on narrow (phone) screens. */
+      .level-hero {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 1rem;
+      }
+      .level-hero-text {
+        flex: 1 1 12rem;
+        min-width: 0;
+        white-space: nowrap;
+      }
+      .daily-card-wrap {
+        flex: 0 1 auto;
+        min-width: 0;
+        margin: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.75rem;
+      }
+      .daily-card-buttons {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+      }
+      /* Small thumbnail: 112px tall + p-4 padding (48px) = 160px,
+         no taller than the original text-only hero (~166px).
+         The saved PNG stays full 1200x630. */
+      #dailyCard {
+        height: 112px;
+        width: auto;
+        max-width: 100%;
+        border-radius: 0.5rem;
+      }
+      /* Phones: keep the card beside the level text instead of below it.
+         360px screen: hero padding 24px + text ~150px + gap 8px
+         + card 145px wide (76px tall) fits without wrapping. */
+      @media (max-width: 576px) {
+        .level-hero {
+          flex-wrap: nowrap;
+          gap: 0.5rem;
+          padding: 0.75rem;
+        }
+        .level-hero-text h2 {
+          font-size: 1.3rem;
+        }
+        .level-hero-text div {
+          font-size: 0.82rem;
+        }
+        .daily-card-wrap {
+          flex-direction: column;
+          gap: 0.4rem;
+        }
+        #dailyCard {
+          height: 76px;
+        }
+        .daily-card-buttons {
+          gap: 0.4rem;
+        }
+        .daily-card-buttons .btn {
+          font-size: 0.78rem;
+          padding: 0.2rem 0.6rem;
+          white-space: nowrap;
+        }
+      }
     </style>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/animate.css@4.1.1/animate.min.css" media="print" onload="this.media='all'">
   </head>
@@ -117,9 +184,18 @@
             <pre><code>sudo apt install speech-dispatcher
 sudo apt install festival speech-dispatcher-festival</code></pre>
           </div>
-          <div class="alert alert-dark p-5 text-center">
-            <h2 class="notranslate"><span id="levelFrom"></span>-<span id="levelTo"></span></h2>
-            <div><span id="levelText"></span> 水準の単語です。</div>
+          <div class="alert alert-dark p-4 level-hero">
+            <div class="level-hero-text text-center">
+              <h2 class="notranslate"><span id="levelFrom"></span>-<span id="levelTo"></span></h2>
+              <div><span id="levelText"></span> 水準の単語です。</div>
+            </div>
+            <figure class="daily-card-wrap">
+              <img id="dailyCard" alt="今日の学習カード" width="1200" height="630">
+              <figcaption class="daily-card-buttons">
+                <button id="btnShareScore" type="button" class="btn btn-sm btn-outline-primary rounded-pill" aria-label="Xで共有"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" class="me-1 align-text-bottom"><path fill="currentcolor" d="M18.9 2H22l-6.8 7.8 8 12.2h-6.3L12 14.6 5.5 22H2.3l7.3-8.4L1.8 2h6.5l4.5 6.8L18.9 2zm-1.1 18h1.7L7.3 3.9H5.5L17.8 20z"></path></svg>Xで共有</button>
+                <button id="btnSaveScore" type="button" class="btn btn-sm btn-outline-secondary rounded-pill"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" class="me-1 align-text-bottom"><path fill="currentcolor" d="M11 3h2v10.17l3.59-3.58L18 11l-6 6-6-6 1.41-1.41L11 13.17V3zM5 19h14v2H5z"></path></svg>PNG保存</button>
+              </figcaption>
+            </figure>
           </div>
           <div class="text-center">
             <h5>単語一覧
