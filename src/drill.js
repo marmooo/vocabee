@@ -2449,12 +2449,12 @@ function buildPrintSheet() {
     ? `${levelFrom}-${levelFrom + wordList.length - 1}`
     : rangeOf(sheets[0].chunk);
 
-  const prompts = sheets.flatMap(({ items }) =>
-    items.map((entry) =>
-      englishToJapanese ? displayEn(entry[0]) : displayJa(entry[1])
-    )
-  );
-  const promptCol = `${promptColumnEm(prompts)}em`;
+  const promptColOf = (items) =>
+    `${
+      promptColumnEm(items.map((entry) =>
+        englishToJapanese ? displayEn(entry[0]) : displayJa(entry[1])
+      ))
+    }em`;
 
   const header = document.getElementById("printHeader");
   header.textContent = "";
@@ -2511,7 +2511,7 @@ function buildPrintSheet() {
   for (const { index, items, chunk } of sheets) {
     const page = document.createElement("div");
     page.className = "sheet-page";
-    page.style.setProperty("--prompt-col", promptCol);
+    page.style.setProperty("--prompt-col", promptColOf(items));
 
     const nameLine = document.createElement("div");
     nameLine.className = "sheet-name";
@@ -2544,7 +2544,7 @@ function buildPrintSheet() {
     for (const { items, chunk } of sheets) {
       const answersPage = document.createElement("div");
       answersPage.className = "sheet-page sheet-answers";
-      answersPage.style.setProperty("--prompt-col", promptCol);
+      answersPage.style.setProperty("--prompt-col", promptColOf(items));
       const answersTitle = document.createElement("h2");
       answersTitle.textContent = `答え（${rangeOf(chunk)}）`;
       answersPage.appendChild(answersTitle);
