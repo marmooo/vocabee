@@ -160,6 +160,71 @@
           white-space: nowrap;
         }
       }
+
+      /* Test print sheet: preview overlay + print layout */
+      #printOverlay {
+        position: fixed; inset: 0; z-index: 2000;
+        background: rgba(0, 0, 0, 0.55); overflow: auto; padding: 1rem 0.5rem;
+      }
+      .sheet-page {
+        background: #fff; color: #000; max-width: 210mm;
+        margin: 0 auto 1rem; padding: 10mm 12mm;
+        box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+      }
+      .sheet-page h2 { font-size: 1.4rem; margin: 0 0 0.3rem; }
+      .sheet-meta { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; font-size: 0.95rem; }
+      .sheet-name { display: flex; align-items: baseline; justify-content: flex-end; gap: 1rem; margin-top: 8mm; font-size: 1rem; }
+      .sheet-chunk { font-weight: 700; white-space: nowrap; margin-right: auto; }
+      .sheet-name .blank { display: inline-block; width: 12rem; border-bottom: 1px solid #000; }
+      .sheet-name .blank-short { display: inline-block; width: 4rem; border-bottom: 1px solid #000; }
+      .sheet-instruction { margin: 1rem 0 0.6rem; font-size: 1rem; }
+      .sheet-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 2rem; row-gap: 0; grid-auto-rows: var(--row-h, auto); }
+      /* Fixed columns so every answer line starts at the same x. */
+      .sheet-item { display: grid; grid-template-columns: 2.4em var(--prompt-col, 42%) 1fr; align-items: end; padding-bottom: 1.2mm; column-gap: 0.4rem; break-inside: avoid; font-size: 1.05rem; min-width: 0; }
+      .sheet-item .prompt { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
+      .sheet-item .answer-line { min-width: 0; border-bottom: 1px solid #888; min-height: 1.2em; overflow-wrap: anywhere; line-height: 1.25; }
+      .sheet-item .fit-s { font-size: 0.88em; }
+      .sheet-item .fit-xs { font-size: 0.78em; }
+      .sheet-answers { break-before: page; }
+      .sheet-answers .sheet-item { font-size: 0.95rem; }
+      .sheet-item .answer-line.filled { color: #c0392b; font-weight: 600; padding: 0 0.3rem; }
+      .sheet-footer { margin-top: 1.2rem; font-size: 0.8rem; color: #555; text-align: right; }
+      .sheet-toolbar { max-width: 820px; margin: 0 auto 0.6rem; display: flex; gap: 0.5rem; justify-content: flex-end; }
+      /* Running header/footer: table head/foot repeat on every
+         printed page; hidden in the on-screen preview. */
+      #printTable { width: 100%; max-width: 210mm; margin: 0 auto; border-collapse: collapse; background: #fff; color: #000; }
+      #printTable td { padding: 0; }
+      #printTable thead td { padding: 8mm 12mm 0; }
+      #printTable tfoot td { padding: 0 12mm 8mm; }
+      .print-running {
+        display: flex; justify-content: space-between; gap: 1rem;
+        font-size: 9.5pt; color: #333;
+      }
+      .print-header { padding-bottom: 1.2mm; margin-bottom: 2.5mm; border-bottom: 0.5pt solid #999; }
+      .print-footer { padding-top: 1.2mm; margin-top: 2.5mm; border-top: 0.5pt solid #999; }
+      @media print {
+        @page {
+          size: A4 portrait; margin: 10mm 12mm;
+          @bottom-right { content: counter(page) " / " counter(pages); font-size: 9pt; color: #555; }
+        }
+        body > *:not(#printOverlay) { display: none !important; }
+        #printOverlay { position: static; background: none; overflow: visible; padding: 0; }
+        .sheet-toolbar { display: none !important; }
+        #printTable { max-width: none; }
+        #printTable thead { display: table-header-group; }
+        #printTable tfoot { display: table-footer-group; }
+        #printTable thead td, #printTable tfoot td { padding: 0; }
+        .sheet-page { box-shadow: none; max-width: none; margin: 0; padding: 0; break-before: page; }
+        .sheet-page:first-child { break-before: auto; }
+        .sheet-page h2 { font-size: 15pt; margin: 0 0 0.8mm; }
+        .sheet-meta { font-size: 10.5pt; }
+        .sheet-name { font-size: 11pt; }
+        .sheet-instruction { margin: 2mm 0 1.5mm; font-size: 11pt; }
+        /* Rows sized in JS (--row-h) to fill the A4 page. */
+        .sheet-grid { row-gap: 0; grid-auto-rows: var(--row-h, auto); }
+        .sheet-item { font-size: 11pt; }
+        .sheet-answers .sheet-item { font-size: 10.5pt; }
+      }
     </style>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/animate.css@4.1.1/animate.min.css" media="print" onload="this.media='all'">
   </head>
@@ -284,6 +349,25 @@ sudo apt install festival speech-dispatcher-festival</code></pre>
               <div class="text-center py-3">
                 <button id="test2all" class="btn btn-primary btn-lg m-1" type="button">全範囲をテストする</button>
                 <button id="test2learning" class="btn btn-primary btn-lg m-1" type="button">自信なしをテストする</button>
+              </div>
+              <div class="text-center pb-3">
+                <div class="mb-2">テストプリント
+                  <label class="ms-2">1枚
+                    <input id="sheetPer" type="number" min="1" max="50" step="1" value="20"
+                      class="form-control d-inline-block" style="width:5.5rem"> 問
+                  </label>
+                  <select id="sheetChunk" class="form-select d-inline-block ms-1" style="width:auto"></select>
+                </div>
+                <div class="form-check form-check-inline">
+                  <input class="form-check-input" type="checkbox" id="sheetShuffle" checked>
+                  <label class="form-check-label" for="sheetShuffle">シャッフル</label>
+                </div>
+                <div class="form-check form-check-inline">
+                  <input class="form-check-input" type="checkbox" id="sheetAnswers" checked>
+                  <label class="form-check-label" for="sheetAnswers">答え付き</label>
+                </div>
+                <button id="btnSheet" class="btn btn-outline-primary m-1" type="button">プリントを作る</button>
+                <div class="text-muted small">形式は上の英和・和英に従います。</div>
               </div>
             </div>
             <div class="col-sm">
@@ -753,6 +837,18 @@ sudo apt install festival speech-dispatcher-festival</code></pre>
       </div>
       <div class="text-muted">&copy; <a href="https://github.com/marmooo">marmooo</a></div>
     </footer>
+
+    <div id="printOverlay" class="d-none">
+      <div class="sheet-toolbar">
+        <button id="btnSheetPrint" class="btn btn-primary" type="button">印刷する</button>
+        <button id="btnSheetClose" class="btn btn-secondary" type="button">閉じる</button>
+      </div>
+      <table id="printTable">
+        <thead><tr><td><div id="printHeader" class="print-running print-header"></div></td></tr></thead>
+        <tfoot><tr><td><div id="printFooter" class="print-running print-footer"></div></td></tr></tfoot>
+        <tbody><tr><td id="printSheet"></td></tr></tbody>
+      </table>
+    </div>
     <div class="drop-inline-css
       collapsing
       carousel-item-prev carousel-item-next carousel-item-start carousel-item-end

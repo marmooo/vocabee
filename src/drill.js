@@ -2305,7 +2305,265 @@ function initFromIndexedDB() {
     // before it was loaded (still 0), so an already-clear level
     // would show no medal until the next answer. Redraw now.
     renderDailyCard();
+    refreshSheetChunks();
   });
+}
+
+// ---------------------------------------------------------------------------
+// Test print sheet
+// ---------------------------------------------------------------------------
+
+/**
+ * Split `total` words into sheets of `per` questions.
+ * @param {number} total
+ * @param {number} per questions per sheet (clamped to 1..50)
+ * @returns {{start: number, end: number}[]} half-open index ranges
+ */
+function sheetChunks(total, per) {
+  const size = Math.max(1, Math.min(50, total, Math.floor(per) || 50));
+  const chunks = [];
+  for (let start = 0; start < total; start += size) {
+    chunks.push({ start, end: Math.min(total, start + size) });
+  }
+  return chunks;
+}
+
+// The CSV joins alternative meanings with "|", an internal format:
+// show 、 between Japanese meanings and ", " between English ones.
+function displayJa(ja) {
+  return ja.replace(/［[^［]*］/g, "").replaceAll("|", "、");
+}
+
+function displayEn(en) {
+  return en.replaceAll("|", ", ");
+}
+
+/**
+ * Shrink class for long sheet text; anything still too long wraps
+ * onto a second line (see .answer-line / .prompt in the sheet CSS).
+ * Widths: one column is ~24 characters at the base size.
+ */
+/**
+ * Prompt column width in em, sized to the longest prompt on the
+ * sheet so the answer column gets the rest. Full-width characters
+ * count 1em, half-width 0.55em; capped so answers keep room.
+ */
+function promptColumnEm(prompts) {
+  let max = 0;
+  for (const text of prompts) {
+    let width = 0;
+    for (const ch of text) {
+      width += ch.codePointAt(0) > 0xff ? 1 : 0.55;
+    }
+    max = Math.max(max, width);
+  }
+  return Math.min(12, max + 0.6);
+}
+
+/**
+ * Printed row height in mm so one sheet fills an A4 portrait page:
+ * 297mm - 20mm margins - ~14mm header/footer - heading block
+ * (~31mm heading block incl. safety margin; the running
+ * clamped so few-question sheets keep a writable row height.
+ */
+function rowHeightMm(count, answers) {
+  const rows = Math.max(1, Math.ceil(count / 2));
+  const available = 224;
+  return Math.min(18, Math.max(8, available / rows));
+}
+
+function fitClass(text) {
+  if (text.length > 22) return "fit-xs";
+  if (text.length > 15) return "fit-s";
+  return "fit";
+}
+
+/**
+ * Pick the words for one sheet.
+ * @param {Array} words wordList entries [en, ja, state]
+ * @param {number} per questions per sheet
+ * @param {number} chunkIndex
+ * @param {boolean} shuffleOn
+ * @returns {{items: Array, chunk: {start: number, end: number}, chunkCount: number}}
+ */
+function sheetItems(words, per, chunkIndex, shuffleOn) {
+  const chunks = sheetChunks(words.length, per);
+  const index = Math.max(0, Math.min(chunks.length - 1, chunkIndex));
+  const chunk = chunks[index];
+  const items = words.slice(chunk.start, chunk.end);
+  return {
+    items: shuffleOn ? shuffle(items.slice()) : items,
+    chunk,
+    chunkCount: chunks.length,
+  };
+}
+
+function refreshSheetChunks() {
+  const perInput = document.getElementById("sheetPer");
+  const chunkSelect = document.getElementById("sheetChunk");
+  if (!perInput || !chunkSelect || wordList.length === 0) return;
+  const levelFrom = Number(document.getElementById("levelFrom").textContent) ||
+    1;
+  const chunks = sheetChunks(wordList.length, Number(perInput.value));
+  const prev = chunkSelect.value || "all";
+  chunkSelect.textContent = "";
+  const allOption = document.createElement("option");
+  allOption.value = "all";
+  allOption.textContent = `全範囲（${levelFrom}-${
+    levelFrom + wordList.length - 1
+  }）`;
+  chunkSelect.appendChild(allOption);
+  chunks.forEach((chunk, i) => {
+    const option = document.createElement("option");
+    option.value = String(i);
+    option.textContent = `第${i + 1}回（${levelFrom + chunk.start}-${
+      levelFrom + chunk.end - 1
+    }）`;
+    chunkSelect.appendChild(option);
+  });
+  chunkSelect.value = prev === "all"
+    ? "all"
+    : String(Math.min(Number(prev) || 0, chunks.length - 1));
+}
+
+function buildPrintSheet() {
+  if (wordList.length === 0) return;
+  const chunkValue = document.getElementById("sheetChunk").value;
+  const wholeUnit = chunkValue === "all";
+  const per = Number(document.getElementById("sheetPer").value);
+  const shuffleOn = document.getElementById("sheetShuffle").checked;
+  const withAnswers = document.getElementById("sheetAnswers").checked;
+  const englishToJapanese = document.getElementById("testType1").checked;
+  const levelFrom = Number(document.getElementById("levelFrom").textContent) ||
+    1;
+  const levelTo = document.getElementById("levelTo").textContent;
+  const levelText = getLevelLabel(currentLevel);
+  const now = new Date();
+  const dateLabel =
+    `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日` +
+    `\u2009(${"日月火水木金土"[now.getDay()]})`;
+
+  // 全範囲 prints every chunk as its own sheet (1枚N問 each);
+  // a single 第k回 prints just that chunk.
+  const chunkCount = sheetChunks(wordList.length, per).length;
+  const sheetIndexes = wholeUnit
+    ? Array.from({ length: chunkCount }, (_, i) => i)
+    : [Number(chunkValue) || 0];
+  const sheets = sheetIndexes.map((index) => ({
+    index,
+    ...sheetItems(wordList, per, index, shuffleOn),
+  }));
+  const rangeOf = (chunk) =>
+    `${levelFrom + chunk.start}-${levelFrom + chunk.end - 1}`;
+  const headerRange = wholeUnit
+    ? `${levelFrom}-${levelFrom + wordList.length - 1}`
+    : rangeOf(sheets[0].chunk);
+
+  const prompts = sheets.flatMap(({ items }) =>
+    items.map((entry) =>
+      englishToJapanese ? displayEn(entry[0]) : displayJa(entry[1])
+    )
+  );
+  const promptCol = `${promptColumnEm(prompts)}em`;
+
+  const header = document.getElementById("printHeader");
+  header.textContent = "";
+  const headerLeft = document.createElement("span");
+  headerLeft.textContent = "英単語 Vocabee テストプリント";
+  const headerRight = document.createElement("span");
+  headerRight.textContent =
+    `${levelFrom}-${levelTo}・${levelText}水準 ${headerRange} ${
+      englishToJapanese ? "英和" : "和英"
+    }`;
+  header.append(headerLeft, headerRight);
+  const footer = document.getElementById("printFooter");
+  footer.textContent = "";
+  const footerLeft = document.createElement("span");
+  footerLeft.textContent = dateLabel;
+  const footerRight = document.createElement("span");
+  footerRight.textContent = "marmooo.github.io/vocabee";
+  footer.append(footerLeft, footerRight);
+
+  const sheet = document.getElementById("printSheet");
+  sheet.textContent = "";
+
+  const makeGrid = (items, filled) => {
+    const grid = document.createElement("div");
+    grid.className = "sheet-grid";
+    grid.style.setProperty("--row-h", `${rowHeightMm(items.length, filled)}mm`);
+    items.forEach((entry, i) => {
+      const item = document.createElement("div");
+      item.className = "sheet-item";
+      const num = document.createElement("span");
+      num.className = "num";
+      num.textContent = `(${i + 1})`;
+      const prompt = document.createElement("span");
+      prompt.className = "prompt";
+      prompt.textContent = englishToJapanese
+        ? displayEn(entry[0])
+        : displayJa(entry[1]);
+      prompt.classList.add(fitClass(prompt.textContent));
+      const line = document.createElement("span");
+      line.className = filled ? "answer-line filled" : "answer-line";
+      if (filled) {
+        // Same layout as the test side: the answer sits on the line.
+        line.textContent = englishToJapanese
+          ? displayJa(entry[1])
+          : displayEn(entry[0]);
+        line.classList.add(fitClass(line.textContent));
+      }
+      item.append(num, prompt, line);
+      grid.appendChild(item);
+    });
+    return grid;
+  };
+
+  for (const { index, items, chunk } of sheets) {
+    const page = document.createElement("div");
+    page.className = "sheet-page";
+    page.style.setProperty("--prompt-col", promptCol);
+
+    const nameLine = document.createElement("div");
+    nameLine.className = "sheet-name";
+    const chunkLabel = document.createElement("span");
+    chunkLabel.className = "sheet-chunk";
+    chunkLabel.textContent = chunkCount > 1
+      ? `第${index + 1}回（${rangeOf(chunk)}）`
+      : `全${items.length}問`;
+    nameLine.append(chunkLabel, "名前 ");
+    const nameBlank = document.createElement("span");
+    nameBlank.className = "blank";
+    nameLine.append(nameBlank, "　点数 ");
+    const scoreBlank = document.createElement("span");
+    scoreBlank.className = "blank-short";
+    nameLine.append(scoreBlank, ` / ${items.length}`);
+    page.appendChild(nameLine);
+
+    const instruction = document.createElement("div");
+    instruction.className = "sheet-instruction";
+    instruction.textContent = englishToJapanese
+      ? "次の英単語の意味を書きなさい。"
+      : "次の日本語にあう英単語を書きなさい。";
+    page.appendChild(instruction);
+
+    page.appendChild(makeGrid(items, false));
+    sheet.appendChild(page);
+  }
+
+  if (withAnswers) {
+    for (const { items, chunk } of sheets) {
+      const answersPage = document.createElement("div");
+      answersPage.className = "sheet-page sheet-answers";
+      answersPage.style.setProperty("--prompt-col", promptCol);
+      const answersTitle = document.createElement("h2");
+      answersTitle.textContent = `答え（${rangeOf(chunk)}）`;
+      answersPage.appendChild(answersTitle);
+      answersPage.appendChild(makeGrid(items, true));
+      sheet.appendChild(answersPage);
+    }
+  }
+
+  document.getElementById("printOverlay").classList.remove("d-none");
 }
 
 // ---------------------------------------------------------------------------
@@ -2349,6 +2607,12 @@ document.getElementById("btnCloseMilestone").onclick = () => {
 };
 document.getElementById("test2moveTop").onclick = finishQuiz;
 document.getElementById("test2all").onclick = () => startQuiz("all");
+document.getElementById("sheetPer").onchange = refreshSheetChunks;
+document.getElementById("btnSheet").onclick = buildPrintSheet;
+document.getElementById("btnSheetPrint").onclick = () => globalThis.print();
+document.getElementById("btnSheetClose").onclick = () => {
+  document.getElementById("printOverlay").classList.add("d-none");
+};
 document.getElementById("test2learning").onclick = () => startQuiz("learning");
 
 [...document.getElementsByClassName("moveTop")].forEach((btn) => {
