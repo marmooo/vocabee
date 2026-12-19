@@ -2116,6 +2116,10 @@ function drawMilestoneCard(milestone, dateLabel) {
 
 // Debug switch for the ?milestone= preview below. Keep false in
 // production; flip to true only while debugging the celebration.
+//   drill/?milestone=clear
+//   drill/?milestone=hundred
+//   drill/?milestone=streak7
+//   drill/?milestone=streak30
 const MILESTONE_PREVIEW_ENABLED = false;
 
 const MILESTONE_PREVIEW = {
