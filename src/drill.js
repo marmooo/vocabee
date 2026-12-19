@@ -1265,6 +1265,27 @@ function dailyStats(log, key) {
   return { answered, correct, first, repeat, up, down };
 }
 
+/**
+ * Consecutive days with at least one answer, ending today. If today
+ * has no answers yet, the streak through yesterday still counts
+ * (it only breaks once a whole day is missed).
+ */
+function streakDays(log, today = new Date()) {
+  const days = new Set(log.map((e) => e.d));
+  const cursor = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate(),
+  );
+  if (!days.has(dateKey(cursor))) cursor.setDate(cursor.getDate() - 1);
+  let streak = 0;
+  while (days.has(dateKey(cursor))) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+}
+
 function roundRectPath(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
@@ -1284,6 +1305,7 @@ let dailyCardStats = {
   repeat: 0,
   up: 0,
   down: 0,
+  streak: 0,
 };
 
 function drawDailyCard() {
@@ -1335,6 +1357,7 @@ function drawDailyCard() {
   ctx.fillText("bee", titleX + ctx.measureText("Voca").width, 116);
 
   const now = new Date();
+  const log = loadAnswerLog();
   const weekday = "日月火水木金土"[now.getDay()];
   const dateLabel = `${now.getFullYear()}年${
     now.getMonth() + 1
@@ -1359,11 +1382,12 @@ function drawDailyCard() {
   ctx.fillStyle = green;
   ctx.fillText(pillText, CARD_WIDTH - 56 - pillWidth + 22, 131);
 
+  const streak = streakDays(log, now);
+
   ctx.fillStyle = "rgba(31, 35, 40, 0.12)";
   ctx.fillRect(56, 176, CARD_WIDTH - 112, 2);
 
   // Left: today's numbers.
-  const log = loadAnswerLog();
   const today = dateKey(now);
   const { answered, correct, first, repeat, up, down } = dailyStats(
     log,
@@ -1426,6 +1450,17 @@ function drawDailyCard() {
   ctx.font = font(600, 28);
   ctx.fillStyle = muted;
   ctx.fillText(`直近${GRASS_CELLS}問`, gridX, 212);
+  if (streak > 0) {
+    const badgeText = `${streak}日連続`;
+    ctx.font = font(700, 24);
+    const badgeW = ctx.measureText(badgeText).width + 28;
+    const badgeX = CARD_WIDTH - 56 - badgeW;
+    ctx.fillStyle = "rgba(48, 161, 78, 0.12)";
+    roundRectPath(ctx, badgeX, 186, badgeW, 36, 18);
+    ctx.fill();
+    ctx.fillStyle = green;
+    ctx.fillText(badgeText, badgeX + 14, 212);
+  }
 
   const recent = markRepeats(log).slice(-GRASS_CELLS);
   for (let i = 0; i < GRASS_CELLS; i++) {
@@ -1460,6 +1495,7 @@ function drawDailyCard() {
     repeat,
     up,
     down,
+    streak,
     dateLabel,
   };
 }
@@ -1476,9 +1512,16 @@ function renderDailyCard() {
     repeat,
     up,
     down,
+    streak,
     dateLabel,
   } = drawDailyCard();
-  dailyCardStats = { answered, correct, rate, first, repeat, up, down };
+  dailyCardStats = { answered, correct, rate, first, repeat, up, down, streak };
+  const streakEl = document.getElementById("streakText");
+  if (streakEl) {
+    streakEl.textContent = streak > 0
+      ? `${streak}日連続${answered > 0 ? "" : "（今日まだ）"}`
+      : "";
+  }
   dailyCardDataUrl = canvas.toDataURL("image/png");
   img.src = dailyCardDataUrl;
   img.alt = `${dateLabel}の学習カード: 今日${answered}語、正解${correct}語` +
@@ -1494,11 +1537,12 @@ function saveDailyCard() {
 }
 
 function dailyShareText() {
-  const { answered, correct, rate, up, down } = dailyCardStats;
+  const { answered, correct, rate, up, down, streak } = dailyCardStats;
   const rateText = rate === null ? "" : `・正解率${rate}%`;
   const net = up - down;
   const netText = net === 0 ? "" : `・知ってる${net > 0 ? "+" : ""}${net}`;
-  return `英単語 Vocabee で今日${answered}語解きました（正解${correct}語${rateText}${netText}） #英単語Vocabee`;
+  const streakText = streak >= 3 ? `・${streak}日連続` : "";
+  return `英単語 Vocabee で今日${answered}語解きました（正解${correct}語${rateText}${netText}${streakText}） #英単語Vocabee`;
 }
 
 async function shareDailyCard() {

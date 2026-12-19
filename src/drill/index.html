@@ -103,6 +103,12 @@
         justify-content: center;
         gap: 0.75rem;
       }
+      .streak-text {
+        color: #1a7f37;
+        font-weight: 600;
+        margin-top: 0.25rem;
+        white-space: nowrap;
+      }
       .daily-card-buttons {
         display: flex;
         flex-direction: column;
@@ -139,7 +145,13 @@
         #dailyCard {
           height: 76px;
         }
-        .daily-card-buttons {
+        .streak-text {
+        color: #1a7f37;
+        font-weight: 600;
+        margin-top: 0.25rem;
+        white-space: nowrap;
+      }
+      .daily-card-buttons {
           gap: 0.4rem;
         }
         .daily-card-buttons .btn {
@@ -188,6 +200,7 @@ sudo apt install festival speech-dispatcher-festival</code></pre>
             <div class="level-hero-text text-center">
               <h2 class="notranslate"><span id="levelFrom"></span>-<span id="levelTo"></span></h2>
               <div><span id="levelText"></span> 水準の単語です。</div>
+              <div id="streakText" class="streak-text"></div>
             </div>
             <figure class="daily-card-wrap">
               <img id="dailyCard" alt="今日の学習カード" width="1200" height="630">
