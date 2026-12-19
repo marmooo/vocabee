@@ -1286,6 +1286,52 @@ function streakDays(log, today = new Date()) {
   return streak;
 }
 
+/**
+ * Milestones shown as badges on the daily card while they hold, and
+ * celebrated once with a milestone card when first achieved.
+ * 全問正解 means every word of the level is known (e.g. all 200).
+ */
+function milestonesFor({ answered, streak, known, plan }) {
+  const list = [];
+  if (plan > 0 && known >= plan) list.push({ id: "clear", label: "全問正解" });
+  if (answered >= 100) list.push({ id: "hundred", label: "100問達成" });
+  if (streak >= 30) list.push({ id: "streak30", label: "30日連続" });
+  else if (streak >= 7) list.push({ id: "streak7", label: "7日連続" });
+  return list;
+}
+
+const MILESTONE_SEEN_KEY = "vocabeeMilestonesSeen";
+
+function loadMilestonesSeen() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(MILESTONE_SEEN_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Milestones not yet celebrated; clear is once per level, rest per day. */
+function newMilestones(milestones, seen, date, level) {
+  return milestones.filter((m) => {
+    const key = m.id === "clear" ? `clear:${level}` : `${date}:${m.id}`;
+    return !seen.includes(key);
+  });
+}
+
+function markMilestonesSeen(milestones, date, level) {
+  const seen = loadMilestonesSeen();
+  for (const m of milestones) {
+    const key = m.id === "clear" ? `clear:${level}` : `${date}:${m.id}`;
+    if (!seen.includes(key)) seen.push(key);
+  }
+  try {
+    localStorage.setItem(MILESTONE_SEEN_KEY, JSON.stringify(seen.slice(-200)));
+  } catch {
+    // Storage unavailable; the celebration may repeat.
+  }
+}
+
 function roundRectPath(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
@@ -1307,6 +1353,313 @@ let dailyCardStats = {
   down: 0,
   streak: 0,
 };
+
+/**
+ * Gold medal badge drawn in canvas (no external asset), shown when the
+ * whole level is clear. Ribbon carries the label.
+ */
+/**
+ * Per-level colors so each level's badge and milestone card look
+ * different: disc gradient, card background tint, ray color.
+ * Bands follow getLevelLabel thresholds (21 bands); early bands get
+ * curated hues, later bands rotate by a fixed step.
+ */
+const LEVEL_BAND_LIMITS = [
+  200,
+  400,
+  600,
+  1000,
+  1200,
+  1600,
+  2200,
+  3000,
+  5000,
+  7000,
+  9000,
+  10000,
+  12000,
+  15000,
+  17000,
+  18000,
+  20000,
+  22000,
+  25000,
+  27000,
+  28000,
+];
+
+function levelBandIndex(level) {
+  const index = LEVEL_BAND_LIMITS.findIndex((limit) => level <= limit);
+  return index === -1 ? LEVEL_BAND_LIMITS.length : index;
+}
+
+function hslToHex(h, s, l) {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  const [r, g, b] = h < 60
+    ? [c, x, 0]
+    : h < 120
+    ? [x, c, 0]
+    : h < 180
+    ? [0, c, x]
+    : h < 240
+    ? [0, x, c]
+    : h < 300
+    ? [x, 0, c]
+    : [c, 0, x];
+  const hex = (v) => Math.round((v + m) * 255).toString(16).padStart(2, "0");
+  return `#${hex(r)}${hex(g)}${hex(b)}`;
+}
+
+function levelPalette(level) {
+  // Curated hues for the early bands (小6..社会人), then rotate.
+  const earlyHues = [356, 212, 265, 175, 140, 28, 330, 240, 42];
+  const band = levelBandIndex(level);
+  const hue = band < earlyHues.length
+    ? earlyHues[band]
+    : (earlyHues[earlyHues.length - 1] + (band - earlyHues.length + 1) * 137) %
+      360;
+  return {
+    disc: [
+      hslToHex(hue, 0.62, 0.46),
+      hslToHex(hue, 0.72, 0.36),
+      hslToHex(hue, 0.78, 0.26),
+    ],
+    bg: hslToHex(hue, 0.75, 0.96),
+    bgDark: [hslToHex(hue, 0.65, 0.32), hslToHex(hue, 0.75, 0.16)],
+    ray: "rgba(255, 255, 255, 0.09)",
+  };
+}
+
+function drawClearMedal(
+  ctx,
+  cx,
+  cy,
+  r,
+  label,
+  font,
+  palette = levelPalette(200),
+) {
+  // Outer gold rim with a beaded edge.
+  const rim = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+  rim.addColorStop(0, "#ffe9a3");
+  rim.addColorStop(0.35, "#f2c94c");
+  rim.addColorStop(0.65, "#d99a16");
+  rim.addColorStop(1, "#a86e08");
+  ctx.fillStyle = rim;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#fff3c4";
+  const beads = 36;
+  for (let i = 0; i < beads; i++) {
+    const a = (i / beads) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.arc(
+      cx + Math.cos(a) * r * 0.93,
+      cy + Math.sin(a) * r * 0.93,
+      r * 0.028,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+  }
+  // Deep red inner disc with a soft highlight.
+  const disc = ctx.createRadialGradient(
+    cx - r * 0.3,
+    cy - r * 0.35,
+    r * 0.1,
+    cx,
+    cy,
+    r * 0.85,
+  );
+  disc.addColorStop(0, palette.disc[0]);
+  disc.addColorStop(0.55, palette.disc[1]);
+  disc.addColorStop(1, palette.disc[2]);
+  ctx.fillStyle = disc;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.84, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#ffe9a3";
+  ctx.lineWidth = Math.max(2, r * 0.025);
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.84, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Laurel: pointed leaves in two staggered rows per side.
+  const leafGold = ctx.createLinearGradient(cx, cy - r, cx, cy + r);
+  leafGold.addColorStop(0, "#ffe9a3");
+  leafGold.addColorStop(1, "#d99a16");
+  ctx.fillStyle = leafGold;
+  const leaf = (lx, ly, angle, len, wid) => {
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(angle);
+    ctx.beginPath();
+    ctx.moveTo(-len / 2, 0);
+    ctx.quadraticCurveTo(0, -wid, len / 2, 0);
+    ctx.quadraticCurveTo(0, wid, -len / 2, 0);
+    ctx.fill();
+    ctx.restore();
+  };
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 8; i++) {
+      const t = i / 7;
+      const angle = Math.PI * (0.82 - t * 0.68) * side + Math.PI / 2;
+      const lx = cx + Math.cos(angle) * r * 0.66;
+      const ly = cy + Math.sin(angle) * r * 0.66;
+      leaf(
+        lx,
+        ly,
+        angle + (side > 0 ? 0.55 : Math.PI - 0.55),
+        r * 0.3,
+        r * 0.085,
+      );
+      const a2 = angle - side * 0.13;
+      leaf(
+        cx + Math.cos(a2) * r * 0.58,
+        cy + Math.sin(a2) * r * 0.58,
+        a2 + (side > 0 ? 0.55 : Math.PI - 0.55),
+        r * 0.22,
+        r * 0.065,
+      );
+    }
+  }
+
+  // Inner glow behind the crown so the inside shines too.
+  const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 0.62);
+  glow.addColorStop(0, "rgba(255, 240, 180, 0.5)");
+  glow.addColorStop(0.6, "rgba(255, 240, 180, 0.18)");
+  glow.addColorStop(1, "rgba(255, 240, 180, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.62, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crown: band, three spikes with ball tips, center gem.
+  const crownGold = ctx.createLinearGradient(
+    cx,
+    cy - r * 0.4,
+    cx,
+    cy + r * 0.3,
+  );
+  crownGold.addColorStop(0, "#ffe9a3");
+  crownGold.addColorStop(0.6, "#f2c94c");
+  crownGold.addColorStop(1, "#c98a10");
+  ctx.fillStyle = crownGold;
+  const w = r * 0.78;
+  const baseY = cy + r * 0.22;
+  const topY = cy - r * 0.3;
+  ctx.beginPath();
+  ctx.moveTo(cx - w / 2, baseY);
+  ctx.lineTo(cx - w / 2, topY + r * 0.08);
+  ctx.lineTo(cx - w * 0.24, cy - r * 0.02);
+  ctx.lineTo(cx, topY - r * 0.1);
+  ctx.lineTo(cx + w * 0.24, cy - r * 0.02);
+  ctx.lineTo(cx + w / 2, topY + r * 0.08);
+  ctx.lineTo(cx + w / 2, baseY);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillRect(cx - w / 2, baseY, w, r * 0.09);
+  ctx.fillStyle = "rgba(255,255,255,0.45)";
+  ctx.fillRect(cx - w / 2, baseY, w, r * 0.03);
+  ctx.fillStyle = crownGold;
+  for (const dx of [-w / 2, 0, w / 2]) {
+    ctx.beginPath();
+    ctx.arc(
+      cx + dx,
+      dx === 0 ? topY - r * 0.13 : topY + r * 0.05,
+      r * 0.045,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+  }
+  ctx.fillStyle = palette.disc[0];
+  ctx.beginPath();
+  ctx.arc(cx, cy + r * 0.1, r * 0.055, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Sparkles on the rim.
+  ctx.fillStyle = "rgba(255,255,255,0.9)";
+  const sparkle = (sx, sy, s) => {
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - s);
+    ctx.quadraticCurveTo(sx, sy, sx + s, sy);
+    ctx.quadraticCurveTo(sx, sy, sx, sy + s);
+    ctx.quadraticCurveTo(sx, sy, sx - s, sy);
+    ctx.quadraticCurveTo(sx, sy, sx, sy - s);
+    ctx.fill();
+  };
+  sparkle(cx - r * 0.72, cy - r * 0.62, r * 0.13);
+  sparkle(cx + r * 0.8, cy + r * 0.28, r * 0.09);
+  sparkle(cx + r * 0.35, cy - r * 0.78, r * 0.07);
+  // Specular sweep across the disc, clipped to the medal.
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.clip();
+  const shine = ctx.createLinearGradient(
+    cx - r,
+    cy - r,
+    cx + r * 0.4,
+    cy + r * 0.4,
+  );
+  shine.addColorStop(0, "rgba(255,255,255,0.55)");
+  shine.addColorStop(0.35, "rgba(255,255,255,0.18)");
+  shine.addColorStop(0.55, "rgba(255,255,255,0)");
+  ctx.fillStyle = shine;
+  ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  const glint = ctx.createRadialGradient(
+    cx - r * 0.55,
+    cy - r * 0.6,
+    0,
+    cx - r * 0.55,
+    cy - r * 0.6,
+    r * 0.5,
+  );
+  glint.addColorStop(0, "rgba(255,255,255,0.75)");
+  glint.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = glint;
+  ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  ctx.restore();
+
+  // Ribbon banner with fold shading and gold trim.
+  const ribbonY = cy + r * 0.56;
+  const ribbonH = r * 0.46;
+  const ribbonW = r * 2.3;
+  const ribbon = ctx.createLinearGradient(cx, ribbonY, cx, ribbonY + ribbonH);
+  ribbon.addColorStop(0, "#d93a44");
+  ribbon.addColorStop(0.5, "#c1272d");
+  ribbon.addColorStop(1, "#9c1a22");
+  ctx.fillStyle = ribbon;
+  ctx.beginPath();
+  ctx.moveTo(cx - ribbonW / 2, ribbonY);
+  ctx.lineTo(cx + ribbonW / 2, ribbonY);
+  ctx.lineTo(cx + ribbonW / 2 - r * 0.2, ribbonY + ribbonH / 2);
+  ctx.lineTo(cx + ribbonW / 2, ribbonY + ribbonH);
+  ctx.lineTo(cx - ribbonW / 2, ribbonY + ribbonH);
+  ctx.lineTo(cx - ribbonW / 2 + r * 0.2, ribbonY + ribbonH / 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "rgba(0,0,0,0.18)";
+  ctx.fillRect(cx - ribbonW / 2 + r * 0.2, ribbonY, r * 0.07, ribbonH);
+  ctx.fillRect(cx + ribbonW / 2 - r * 0.27, ribbonY, r * 0.07, ribbonH);
+  ctx.strokeStyle = "#ffe9a3";
+  ctx.lineWidth = Math.max(2, r * 0.03);
+  ctx.beginPath();
+  ctx.moveTo(cx - ribbonW / 2 + r * 0.16, ribbonY + r * 0.05);
+  ctx.lineTo(cx + ribbonW / 2 - r * 0.16, ribbonY + r * 0.05);
+  ctx.moveTo(cx - ribbonW / 2 + r * 0.16, ribbonY + ribbonH - r * 0.05);
+  ctx.lineTo(cx + ribbonW / 2 - r * 0.16, ribbonY + ribbonH - r * 0.05);
+  ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "center";
+  ctx.font = font(800, r * 0.27);
+  ctx.fillText(label, cx, ribbonY + ribbonH * 0.72);
+  ctx.textAlign = "left";
+}
 
 function drawDailyCard() {
   const canvas = document.createElement("canvas");
@@ -1334,9 +1687,17 @@ function drawDailyCard() {
   // Darker variants for breakdown value text (readability on white).
   const textBlue = "#2f6db3";
 
-  const bg = ctx.createLinearGradient(0, 0, CARD_WIDTH, CARD_HEIGHT);
-  bg.addColorStop(0, "#ffffff");
-  bg.addColorStop(1, "#eef7ee");
+  const palette = levelPalette(currentLevel);
+  const bg = ctx.createRadialGradient(
+    CARD_WIDTH / 2,
+    268,
+    80,
+    CARD_WIDTH / 2,
+    268,
+    760,
+  );
+  bg.addColorStop(0, palette.bgDark[0]);
+  bg.addColorStop(1, palette.bgDark[1]);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
   // Border so the white card keeps its edge on a white timeline.
@@ -1383,6 +1744,9 @@ function drawDailyCard() {
   ctx.fillText(pillText, CARD_WIDTH - 56 - pillWidth + 22, 131);
 
   const streak = streakDays(log, now);
+  const knownEl = document.getElementById("known");
+  const known = knownEl ? parseInt(knownEl.textContent, 10) || 0 : 0;
+  const plan = typeof currentLevel === "number" ? getPlanSize(currentLevel) : 0;
 
   ctx.fillStyle = "rgba(31, 35, 40, 0.12)";
   ctx.fillRect(56, 176, CARD_WIDTH - 112, 2);
@@ -1394,13 +1758,14 @@ function drawDailyCard() {
     today,
   );
   const rate = answered > 0 ? Math.round((correct / answered) * 100) : null;
+  const milestones = milestonesFor({ answered, streak, known, plan });
 
   ctx.font = font(600, 30);
   ctx.fillStyle = muted;
-  ctx.fillText("今日解いた", 56, 228);
+  ctx.fillText("今日解いた", 56, 220);
   ctx.font = font(800, 118);
   ctx.fillStyle = ink;
-  ctx.fillText(String(answered), 52, 344);
+  ctx.fillText(String(answered), 52, 336);
 
   const subStats = [
     ["正解", `${correct}`],
@@ -1410,10 +1775,10 @@ function drawDailyCard() {
     const x = 56 + i * 248;
     ctx.font = font(600, 28);
     ctx.fillStyle = muted;
-    ctx.fillText(label, x, 408);
+    ctx.fillText(label, x, 400);
     ctx.font = font(800, 64);
     ctx.fillStyle = ink;
-    ctx.fillText(value, x, 476);
+    ctx.fillText(value, x, 468);
   });
 
   // Breakdown: first attempts vs same-day repeats, and how many words
@@ -1427,17 +1792,56 @@ function drawDailyCard() {
   if (answered === 0) {
     ctx.font = font(600, 30);
     ctx.fillStyle = green;
-    ctx.fillText("四択テストで草を育てよう", 56, 544);
+    ctx.fillText("四択テストで草を育てよう", 56, 536);
   } else {
     breakdown.forEach(([label, value, color], i) => {
       const x = 56 + i * 124;
       ctx.font = font(600, 24);
       ctx.fillStyle = muted;
-      ctx.fillText(label, x, 524);
+      ctx.fillText(label, x, 516);
       ctx.font = font(800, 40);
       ctx.fillStyle = color;
-      ctx.fillText(value, x, 568);
+      ctx.fillText(value, x, 560);
     });
+  }
+
+  // Milestone stamp in the blank right of 今日解いた.
+  if (milestones.length > 0 && milestones[0].id === "clear") {
+    drawClearMedal(
+      ctx,
+      408,
+      238,
+      72,
+      "LEVEL CLEAR!",
+      font,
+      levelPalette(currentLevel),
+    );
+  } else if (milestones.length > 0) {
+    const top = milestones[0];
+    const stampLabel = top.label;
+    ctx.save();
+    ctx.translate(408, 252);
+    ctx.rotate(-8 * Math.PI / 180);
+    ctx.strokeStyle = "#ff8589";
+    ctx.globalAlpha = 0.95;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 76, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 64, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "#ff8589";
+    ctx.textAlign = "center";
+    ctx.font = font(700, 13);
+    ctx.fillText("大変よくできました", 0, -30);
+    ctx.font = font(800, 30);
+    ctx.fillText("はなまる", 0, 12);
+    ctx.font = font(800, 18);
+    ctx.fillText(stampLabel, 0, 46);
+    ctx.restore();
+    ctx.textAlign = "left";
   }
 
   // Right: grass of the most recent 200 questions. No legend here;
@@ -1446,20 +1850,20 @@ function drawDailyCard() {
   const cell = 26;
   const gap = 5;
   const gridX = CARD_WIDTH - 56 - (GRASS_COLS * cell + (GRASS_COLS - 1) * gap);
-  const gridY = 228;
+  const gridY = 220;
   ctx.font = font(600, 28);
   ctx.fillStyle = muted;
-  ctx.fillText(`直近${GRASS_CELLS}問`, gridX, 212);
+  ctx.fillText(`直近${GRASS_CELLS}問`, gridX, 204);
   if (streak > 0) {
     const badgeText = `${streak}日連続`;
     ctx.font = font(700, 24);
     const badgeW = ctx.measureText(badgeText).width + 28;
     const badgeX = CARD_WIDTH - 56 - badgeW;
     ctx.fillStyle = "rgba(48, 161, 78, 0.12)";
-    roundRectPath(ctx, badgeX, 186, badgeW, 36, 18);
+    roundRectPath(ctx, badgeX, 178, badgeW, 36, 18);
     ctx.fill();
     ctx.fillStyle = green;
-    ctx.fillText(badgeText, badgeX + 14, 212);
+    ctx.fillText(badgeText, badgeX + 14, 204);
   }
 
   const recent = markRepeats(log).slice(-GRASS_CELLS);
@@ -1496,6 +1900,7 @@ function drawDailyCard() {
     up,
     down,
     streak,
+    milestones,
     dateLabel,
   };
 }
@@ -1513,6 +1918,7 @@ function renderDailyCard() {
     up,
     down,
     streak,
+    milestones,
     dateLabel,
   } = drawDailyCard();
   dailyCardStats = { answered, correct, rate, first, repeat, up, down, streak };
@@ -1524,6 +1930,7 @@ function renderDailyCard() {
   }
   dailyCardDataUrl = canvas.toDataURL("image/png");
   img.src = dailyCardDataUrl;
+  maybeCelebrateMilestone(milestones, dateLabel);
   img.alt = `${dateLabel}の学習カード: 今日${answered}語、正解${correct}語` +
     (rate === null ? "" : `、正解率${rate}%`);
 }
@@ -1554,6 +1961,233 @@ async function shareDailyCard() {
   try {
     const blob = await (await fetch(dailyCardDataUrl)).blob();
     const file = new File([blob], `vocabee-${dateKey()}.png`, {
+      type: "image/png",
+    });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], text, url });
+      return;
+    }
+  } catch (error) {
+    if (error && error.name === "AbortError") return;
+  }
+  window.open(
+    `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${
+      encodeURIComponent(url)
+    }`,
+    "_blank",
+    "noopener",
+  );
+}
+
+let milestoneCardDataUrl = "";
+let milestoneLabel = "";
+
+function drawMilestoneCard(milestone, dateLabel) {
+  const canvas = document.createElement("canvas");
+  canvas.width = CARD_WIDTH;
+  canvas.height = CARD_HEIGHT;
+  const ctx = canvas.getContext("2d");
+  const font = (weight, size) =>
+    `${weight} ${size}px system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif`;
+  const ink = "#1f2328";
+  const muted = "#656d76";
+  const green = "#1a7f37";
+  const palette = levelPalette(currentLevel);
+  const bg = ctx.createRadialGradient(
+    CARD_WIDTH / 2,
+    268,
+    80,
+    CARD_WIDTH / 2,
+    268,
+    760,
+  );
+  bg.addColorStop(0, palette.bgDark[0]);
+  bg.addColorStop(1, palette.bgDark[1]);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
+  ctx.strokeStyle = "rgba(255,255,255,0.25)";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, CARD_WIDTH - 2, CARD_HEIGHT - 2);
+  ctx.textBaseline = "alphabetic";
+
+  // Title top-left.
+  ctx.font = font(700, 48);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText("英単語 ", 64, 112);
+  ctx.fillStyle = "#7ee2a0";
+  ctx.fillText("Voca", 64 + ctx.measureText("英単語 ").width, 112);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText("bee", 64 + ctx.measureText("英単語 Voca").width, 112);
+
+  // Sunburst rays and confetti behind the badge.
+  ctx.save();
+  ctx.translate(CARD_WIDTH / 2, 268);
+  ctx.fillStyle = palette.ray;
+  for (let i = 0; i < 12; i++) {
+    ctx.rotate(Math.PI / 6);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-46, -330);
+    ctx.lineTo(46, -330);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  const confettiColors = [
+    "#30a14e",
+    "#54aeff",
+    "#f2c94c",
+    "#ff8182",
+    "#ffffff",
+  ];
+  // Random on every display, so each person's card differs; pieces
+  // avoid the title, the badge, and the date/level/URL lines.
+  const inBadge = (x, y) => {
+    const dx = x - CARD_WIDTH / 2;
+    const dy = y - 268;
+    return dx * dx + dy * dy < 265 * 265;
+  };
+  for (let i = 0; i < 56; i++) {
+    let fx = 0;
+    let fy = 0;
+    for (let tries = 0; tries < 20; tries++) {
+      fx = Math.random() * CARD_WIDTH;
+      fy = Math.random() * 470;
+      if (fx < 580 && fy < 140) continue; // 英単語 Vocabee title
+      if (inBadge(fx, fy)) continue; // medal / stamp incl. 全問正解 ribbon
+      break;
+    }
+    if (inBadge(fx, fy) || (fx < 580 && fy < 140)) continue;
+    ctx.fillStyle = confettiColors[i % confettiColors.length];
+    ctx.globalAlpha = 0.35 + Math.random() * 0.5;
+    ctx.save();
+    ctx.translate(fx, fy);
+    ctx.rotate(Math.random() * Math.PI);
+    if (i % 5 === 4) {
+      ctx.beginPath();
+      ctx.arc(0, 0, 3 + Math.random() * 4, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const w = 8 + Math.random() * 12;
+      const h = 4 + Math.random() * 7;
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+    }
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+
+  // Center: medal for a level clear, hanamaru stamp otherwise.
+  if (milestone.id === "clear") {
+    drawClearMedal(ctx, CARD_WIDTH / 2, 268, 196, "全問正解", font, palette);
+  } else {
+    ctx.save();
+    ctx.translate(CARD_WIDTH / 2, 280);
+    ctx.rotate(-8 * Math.PI / 180);
+    ctx.strokeStyle = "#ff8589";
+    ctx.globalAlpha = 0.95;
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(0, 0, 196, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 172, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "#ff8589";
+    ctx.textAlign = "center";
+    ctx.font = font(700, 30);
+    ctx.fillText("大変よくできました", 0, -78);
+    ctx.font = font(800, 76);
+    ctx.fillText("はなまる", 0, 38);
+    ctx.font = font(700, 40);
+    ctx.fillText(milestone.label, 0, 116);
+    ctx.restore();
+    ctx.textAlign = "left";
+  }
+
+  // Date and level only, centered under the badge.
+  const levelFrom = document.getElementById("levelFrom").textContent;
+  const levelTo = document.getElementById("levelTo").textContent;
+  const levelText = document.getElementById("levelText").textContent;
+  ctx.textAlign = "center";
+  ctx.font = font(700, 34);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(
+    `${dateLabel} ${levelFrom}-${levelTo} ${levelText}水準`,
+    CARD_WIDTH / 2,
+    540,
+  );
+  ctx.font = font(500, 25);
+  ctx.fillStyle = "rgba(255,255,255,0.75)";
+  ctx.fillText("marmooo.github.io/vocabee", CARD_WIDTH / 2, 592);
+  ctx.textAlign = "left";
+  return canvas;
+}
+
+// Debug switch for the ?milestone= preview below. Keep false in
+// production; flip to true only while debugging the celebration.
+const MILESTONE_PREVIEW_ENABLED = false;
+
+const MILESTONE_PREVIEW = {
+  clear: { id: "clear", label: "全問正解" },
+  hundred: { id: "hundred", label: "100問達成" },
+  streak7: { id: "streak7", label: "7日連続" },
+  streak30: { id: "streak30", label: "30日連続" },
+};
+
+function showMilestonePanel(milestone, dateLabel) {
+  const panel = document.getElementById("milestonePanel");
+  if (!panel) return;
+  milestoneLabel = milestone.label;
+  milestoneCardDataUrl = drawMilestoneCard(milestone, dateLabel)
+    .toDataURL("image/png");
+  const img = document.getElementById("milestoneCard");
+  img.src = milestoneCardDataUrl;
+  img.alt = `${milestone.label}の記念カード`;
+  document.getElementById("milestoneTitle").textContent =
+    `${milestone.label}を達成しました！`;
+  panel.classList.remove("d-none");
+}
+
+function maybeCelebrateMilestone(milestones, dateLabel) {
+  const panel = document.getElementById("milestonePanel");
+  if (!panel) return;
+  // Reproduction aid, debug only (see MILESTONE_PREVIEW_ENABLED):
+  // ?milestone=clear (or hundred/streak7/streak30) shows the panel
+  // without touching the seen set.
+  const previewId = new URLSearchParams(location.search).get("milestone");
+  if (MILESTONE_PREVIEW_ENABLED && previewId && MILESTONE_PREVIEW[previewId]) {
+    showMilestonePanel(MILESTONE_PREVIEW[previewId], dateLabel);
+    return;
+  }
+  if (milestones.length === 0) return;
+  const fresh = newMilestones(
+    milestones,
+    loadMilestonesSeen(),
+    dateKey(),
+    currentLevel,
+  );
+  if (fresh.length === 0) return;
+  markMilestonesSeen(fresh, dateKey(), currentLevel);
+  showMilestonePanel(fresh[0], dateLabel);
+}
+
+function saveMilestoneCard() {
+  if (!milestoneCardDataUrl) return;
+  const a = document.createElement("a");
+  a.href = milestoneCardDataUrl;
+  a.download = `vocabee-milestone-${dateKey()}.png`;
+  a.click();
+}
+
+async function shareMilestoneCard() {
+  if (!milestoneCardDataUrl) return;
+  const url = "https://marmooo.github.io/vocabee/";
+  const text =
+    `英単語 Vocabee で「${milestoneLabel}」を達成しました！ #英単語Vocabee`;
+  try {
+    const blob = await (await fetch(milestoneCardDataUrl)).blob();
+    const file = new File([blob], `vocabee-milestone-${dateKey()}.png`, {
       type: "image/png",
     });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -1667,6 +2301,10 @@ function initFromIndexedDB() {
     const [planState, segmentStates] = countStates();
     loadPlanCounters(planState);
     loadProgressBars(segmentStates);
+    // The card drawn in parseProblemRange() read the known counter
+    // before it was loaded (still 0), so an already-clear level
+    // would show no medal until the next answer. Redraw now.
+    renderDailyCard();
   });
 }
 
@@ -1704,6 +2342,11 @@ document.getElementById("learningButton").onclick = () =>
 
 document.getElementById("btnSaveScore").onclick = saveDailyCard;
 document.getElementById("btnShareScore").onclick = shareDailyCard;
+document.getElementById("btnSaveMilestone").onclick = saveMilestoneCard;
+document.getElementById("btnShareMilestone").onclick = shareMilestoneCard;
+document.getElementById("btnCloseMilestone").onclick = () => {
+  document.getElementById("milestonePanel").classList.add("d-none");
+};
 document.getElementById("test2moveTop").onclick = finishQuiz;
 document.getElementById("test2all").onclick = () => startQuiz("all");
 document.getElementById("test2learning").onclick = () => startQuiz("learning");
