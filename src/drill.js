@@ -1121,7 +1121,7 @@ async function recordQuizAnswer(lemma, isCorrect) {
     : (isCorrect ? "o" : "x");
   putWordState(db, lemma, newState);
   applyCounterDeltas(knownDelta, unlearnedDelta, learningDelta);
-  appendAnswerLog(isCorrect);
+  appendAnswerLog(isCorrect, lemma, state ? state.slice(-1) : "u");
 }
 
 async function onQuizChoiceClick(event) {
@@ -1175,8 +1175,9 @@ async function finishQuiz() {
 // ---------------------------------------------------------------------------
 
 const ANSWER_LOG_KEY = "vocabeeAnswerLog";
-// Keep 5x the 200 grass cells so today's stats survive a long day.
-const ANSWER_LOG_MAX = 1000;
+// Keep 25x the 200 grass cells so even a 1000-question day (plus its
+// history) fits without truncating today's stats.
+const ANSWER_LOG_MAX = 5000;
 const CARD_WIDTH = 1200; // X (Twitter) card size
 const CARD_HEIGHT = 630;
 const GRASS_ROWS = 10;
@@ -1191,7 +1192,14 @@ function dateKey(date = new Date()) {
   }`;
 }
 
-/** @returns {Array<{d: string, c: number}>} oldest first */
+/**
+ * Answer log entries, oldest first:
+ *   d: date key, c: 1 = first-try correct / 0 = miss,
+ *   l: lemma, p: previous mark before this answer
+ *      ("u" unlearned / "x" learning / "o" known).
+ * Older entries may lack l/p; they count as first-time, no transition.
+ * @returns {Array<{d: string, c: number, l?: string, p?: string}>}
+ */
 function loadAnswerLog() {
   try {
     const parsed = JSON.parse(localStorage.getItem(ANSWER_LOG_KEY) || "[]");
@@ -1204,9 +1212,14 @@ function loadAnswerLog() {
   }
 }
 
-function appendAnswerLog(isCorrect) {
+function appendAnswerLog(isCorrect, lemma, prevMark) {
   const log = loadAnswerLog();
-  log.push({ d: dateKey(), c: isCorrect ? 1 : 0 });
+  log.push({
+    d: dateKey(),
+    c: isCorrect ? 1 : 0,
+    l: lemma,
+    p: prevMark,
+  });
   try {
     localStorage.setItem(
       ANSWER_LOG_KEY,
@@ -1218,15 +1231,38 @@ function appendAnswerLog(isCorrect) {
   renderDailyCard();
 }
 
+/**
+ * Mark each entry as a same-day repeat (same lemma already answered
+ * that day) or a first attempt of the day.
+ */
+function markRepeats(log) {
+  const seen = new Set();
+  return log.map((entry) => {
+    if (!entry.l) return { ...entry, repeat: false };
+    const id = `${entry.d} ${entry.l}`;
+    const repeat = seen.has(id);
+    seen.add(id);
+    return { ...entry, repeat };
+  });
+}
+
 function dailyStats(log, key) {
   let answered = 0;
   let correct = 0;
-  for (const entry of log) {
+  let first = 0;
+  let repeat = 0;
+  let up = 0; // became known: correct from unlearned/learning
+  let down = 0; // dropped from known: miss from known
+  for (const entry of markRepeats(log)) {
     if (entry.d !== key) continue;
     answered += 1;
     correct += entry.c;
+    if (entry.repeat) repeat += 1;
+    else first += 1;
+    if (entry.c && (entry.p === "u" || entry.p === "x")) up += 1;
+    if (!entry.c && entry.p === "o") down += 1;
   }
-  return { answered, correct };
+  return { answered, correct, first, repeat, up, down };
 }
 
 function roundRectPath(ctx, x, y, w, h, r) {
@@ -1240,7 +1276,15 @@ function roundRectPath(ctx, x, y, w, h, r) {
 }
 
 let dailyCardDataUrl = "";
-let dailyCardStats = { answered: 0, correct: 0, rate: null };
+let dailyCardStats = {
+  answered: 0,
+  correct: 0,
+  rate: null,
+  first: 0,
+  repeat: 0,
+  up: 0,
+  down: 0,
+};
 
 function drawDailyCard() {
   const canvas = document.createElement("canvas");
@@ -1253,12 +1297,20 @@ function drawDailyCard() {
   const ink = "#1f2328";
   const muted = "#656d76";
   const green = "#1a7f37";
-  const grassGreen = "#2da44e";
-  const grassRed = "#e07a7a";
+  // Grass colors from GitHub's contribution palette and the matching
+  // Primer blue/red scales, picked at different lightness steps so
+  // they stay distinguishable with red-green color vision deficiency:
+  // first = contribution green level 3, repeat = blue, miss = pale red.
+  const grassGreen = "#30a14e";
+  const grassBlue = "#54aeff";
+  const grassRed = "#ff8182";
   const grassEmpty = "#ebedf0";
   // Before today: same hues at 35% so today stands out without outlines.
-  const grassGreenPale = "rgba(45, 164, 78, 0.35)";
-  const grassRedPale = "rgba(224, 122, 122, 0.35)";
+  const grassGreenPale = "rgba(48, 161, 78, 0.35)";
+  const grassBluePale = "rgba(84, 174, 255, 0.35)";
+  const grassRedPale = "rgba(255, 129, 130, 0.35)";
+  // Darker variants for breakdown value text (readability on white).
+  const textBlue = "#2f6db3";
 
   const bg = ctx.createLinearGradient(0, 0, CARD_WIDTH, CARD_HEIGHT);
   bg.addColorStop(0, "#ffffff");
@@ -1270,108 +1322,112 @@ function drawDailyCard() {
   ctx.lineWidth = 2;
   ctx.strokeRect(1, 1, CARD_WIDTH - 2, CARD_HEIGHT - 2);
 
-  // Header: logo left, level pill right.
+  // Header: big title left; date and level pill stacked on the right.
+  // Only "Voca" is green, to keep the card from going green-heavy.
   ctx.textBaseline = "alphabetic";
-  ctx.font = font(700, 56);
-  ctx.fillStyle = green;
-  ctx.fillText("英単語", 56, 96);
-  const titleX = 56 + ctx.measureText("英単語 ").width;
+  ctx.font = font(700, 76);
   ctx.fillStyle = ink;
-  ctx.fillText("Voca", titleX, 96);
+  ctx.fillText("英単語", 56, 116);
+  const titleX = 56 + ctx.measureText("英単語 ").width;
   ctx.fillStyle = green;
-  ctx.fillText("bee", titleX + ctx.measureText("Voca").width, 96);
-
-  const levelFrom = document.getElementById("levelFrom").textContent;
-  const levelTo = document.getElementById("levelTo").textContent;
-  const levelText = document.getElementById("levelText").textContent;
-  const pillText = `${levelFrom}-${levelTo}・${levelText}水準`;
-  ctx.font = font(600, 30);
-  const pillWidth = ctx.measureText(pillText).width + 44;
-  ctx.fillStyle = "rgba(45, 164, 78, 0.12)";
-  roundRectPath(ctx, CARD_WIDTH - 56 - pillWidth, 48, pillWidth, 56, 28);
-  ctx.fill();
-  ctx.fillStyle = green;
-  ctx.fillText(pillText, CARD_WIDTH - 56 - pillWidth + 22, 87);
+  ctx.fillText("Voca", titleX, 116);
+  ctx.fillStyle = ink;
+  ctx.fillText("bee", titleX + ctx.measureText("Voca").width, 116);
 
   const now = new Date();
   const weekday = "日月火水木金土"[now.getDay()];
   const dateLabel = `${now.getFullYear()}年${
     now.getMonth() + 1
   }月${now.getDate()}日\u2009(${weekday})`;
-  ctx.font = font(600, 40);
+  ctx.font = font(600, 36);
   ctx.fillStyle = ink;
-  ctx.fillText(dateLabel, 56, 164);
+  ctx.fillText(
+    dateLabel,
+    CARD_WIDTH - 56 - ctx.measureText(dateLabel).width,
+    78,
+  );
+
+  const levelFrom = document.getElementById("levelFrom").textContent;
+  const levelTo = document.getElementById("levelTo").textContent;
+  const levelText = document.getElementById("levelText").textContent;
+  const pillText = `${levelFrom}-${levelTo}・${levelText}水準`;
+  ctx.font = font(600, 28);
+  const pillWidth = ctx.measureText(pillText).width + 44;
+  ctx.fillStyle = "rgba(48, 161, 78, 0.12)";
+  roundRectPath(ctx, CARD_WIDTH - 56 - pillWidth, 96, pillWidth, 50, 25);
+  ctx.fill();
+  ctx.fillStyle = green;
+  ctx.fillText(pillText, CARD_WIDTH - 56 - pillWidth + 22, 131);
 
   ctx.fillStyle = "rgba(31, 35, 40, 0.12)";
-  ctx.fillRect(56, 192, CARD_WIDTH - 112, 2);
+  ctx.fillRect(56, 176, CARD_WIDTH - 112, 2);
 
   // Left: today's numbers.
   const log = loadAnswerLog();
   const today = dateKey(now);
-  const { answered, correct } = dailyStats(log, today);
+  const { answered, correct, first, repeat, up, down } = dailyStats(
+    log,
+    today,
+  );
   const rate = answered > 0 ? Math.round((correct / answered) * 100) : null;
 
   ctx.font = font(600, 30);
   ctx.fillStyle = muted;
-  ctx.fillText("今日解いた", 56, 252);
+  ctx.fillText("今日解いた", 56, 228);
   ctx.font = font(800, 118);
   ctx.fillStyle = ink;
-  const answeredText = String(answered);
-  // Measure at the number's font size, before switching to the 語 size.
-  const answeredWidth = ctx.measureText(answeredText).width;
-  ctx.fillText(answeredText, 52, 372);
-  ctx.font = font(700, 46);
-  ctx.fillText("語", 52 + answeredWidth + 14, 372);
+  ctx.fillText(String(answered), 52, 344);
 
   const subStats = [
-    ["正解", `${correct}語`],
+    ["正解", `${correct}`],
     ["正解率", rate === null ? "—" : `${rate}%`],
   ];
   subStats.forEach(([label, value], i) => {
     const x = 56 + i * 248;
     ctx.font = font(600, 28);
     ctx.fillStyle = muted;
-    ctx.fillText(label, x, 442);
+    ctx.fillText(label, x, 408);
     ctx.font = font(800, 64);
-    ctx.fillStyle = i === 0 ? green : ink;
-    ctx.fillText(value, x, 514);
+    ctx.fillStyle = ink;
+    ctx.fillText(value, x, 476);
   });
 
+  // Breakdown: first attempts vs same-day repeats, and how many words
+  // moved up into "known" or dropped out of it today.
+  const breakdown = [
+    ["新規", `${first}`, grassGreen],
+    ["反復", `${repeat}`, textBlue],
+    ["習得", `${up}`, ink],
+    ["忘却", `${down}`, ink],
+  ];
   if (answered === 0) {
     ctx.font = font(600, 30);
     ctx.fillStyle = green;
-    ctx.fillText("四択テストで草を育てよう", 56, 576);
+    ctx.fillText("四択テストで草を育てよう", 56, 544);
+  } else {
+    breakdown.forEach(([label, value, color], i) => {
+      const x = 56 + i * 124;
+      ctx.font = font(600, 24);
+      ctx.fillStyle = muted;
+      ctx.fillText(label, x, 524);
+      ctx.font = font(800, 40);
+      ctx.fillStyle = color;
+      ctx.fillText(value, x, 568);
+    });
   }
 
-  // Right: grass of the most recent 200 questions.
-  // Cell 24px + gap 5px: width = 20*24 + 19*5 = 575, height = 10*24 + 9*5 = 285.
-  const cell = 24;
+  // Right: grass of the most recent 200 questions. No legend here;
+  // the breakdown on the left already explains the colors.
+  // Cell 26px + gap 5px: width = 20*26 + 19*5 = 615, height = 10*26 + 9*5 = 305.
+  const cell = 26;
   const gap = 5;
   const gridX = CARD_WIDTH - 56 - (GRASS_COLS * cell + (GRASS_COLS - 1) * gap);
-  const gridY = 252;
+  const gridY = 228;
   ctx.font = font(600, 28);
   ctx.fillStyle = muted;
-  ctx.fillText(`直近${GRASS_CELLS}問`, gridX, 236);
-  const legend = [
-    ["正解", grassGreen],
-    ["不正解", grassRed],
-    ["まだ", grassEmpty],
-  ];
-  let legendX = CARD_WIDTH - 56;
-  ctx.font = font(500, 24);
-  for (const [label, color] of [...legend].reverse()) {
-    const w = ctx.measureText(label).width;
-    legendX -= w;
-    ctx.fillStyle = muted;
-    ctx.fillText(label, legendX, 236);
-    legendX -= 34;
-    ctx.fillStyle = color;
-    roundRectPath(ctx, legendX, 214, 24, 24, 5);
-    ctx.fill();
-    legendX -= 18;
-  }
+  ctx.fillText(`直近${GRASS_CELLS}問`, gridX, 212);
 
-  const recent = log.slice(-GRASS_CELLS);
+  const recent = markRepeats(log).slice(-GRASS_CELLS);
   for (let i = 0; i < GRASS_CELLS; i++) {
     const col = Math.floor(i / GRASS_ROWS);
     const row = i % GRASS_ROWS;
@@ -1381,9 +1437,11 @@ function drawDailyCard() {
     const isToday = entry && entry.d === today;
     ctx.fillStyle = !entry
       ? grassEmpty
-      : entry.c
-      ? (isToday ? grassGreen : grassGreenPale)
-      : (isToday ? grassRed : grassRedPale);
+      : !entry.c
+      ? (isToday ? grassRed : grassRedPale)
+      : entry.repeat
+      ? (isToday ? grassBlue : grassBluePale)
+      : (isToday ? grassGreen : grassGreenPale);
     roundRectPath(ctx, x, y, cell, cell, 5);
     ctx.fill();
   }
@@ -1391,16 +1449,36 @@ function drawDailyCard() {
   ctx.font = font(500, 25);
   ctx.fillStyle = muted;
   const url = "marmooo.github.io/vocabee";
-  ctx.fillText(url, CARD_WIDTH - 56 - ctx.measureText(url).width, 590);
+  ctx.fillText(url, CARD_WIDTH - 56 - ctx.measureText(url).width, 580);
 
-  return { canvas, answered, correct, rate, dateLabel };
+  return {
+    canvas,
+    answered,
+    correct,
+    rate,
+    first,
+    repeat,
+    up,
+    down,
+    dateLabel,
+  };
 }
 
 function renderDailyCard() {
   const img = document.getElementById("dailyCard");
   if (!img) return;
-  const { canvas, answered, correct, rate, dateLabel } = drawDailyCard();
-  dailyCardStats = { answered, correct, rate };
+  const {
+    canvas,
+    answered,
+    correct,
+    rate,
+    first,
+    repeat,
+    up,
+    down,
+    dateLabel,
+  } = drawDailyCard();
+  dailyCardStats = { answered, correct, rate, first, repeat, up, down };
   dailyCardDataUrl = canvas.toDataURL("image/png");
   img.src = dailyCardDataUrl;
   img.alt = `${dateLabel}の学習カード: 今日${answered}語、正解${correct}語` +
@@ -1416,9 +1494,11 @@ function saveDailyCard() {
 }
 
 function dailyShareText() {
-  const { answered, correct, rate } = dailyCardStats;
+  const { answered, correct, rate, up, down } = dailyCardStats;
   const rateText = rate === null ? "" : `・正解率${rate}%`;
-  return `英単語 Vocabee で今日${answered}語解きました（正解${correct}語${rateText}） #英単語Vocabee`;
+  const net = up - down;
+  const netText = net === 0 ? "" : `・知ってる${net > 0 ? "+" : ""}${net}`;
+  return `英単語 Vocabee で今日${answered}語解きました（正解${correct}語${rateText}${netText}） #英単語Vocabee`;
 }
 
 async function shareDailyCard() {
