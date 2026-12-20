@@ -1,6 +1,6 @@
 # Vocabee
 
-[英単語を効率的に学ぶアプリ](https://marmooo.github.io/vocabee/)です。
+利用頻度の高い必須英単語を効率的に学習するための英単語アプリです。
 
 ## Installation
 
