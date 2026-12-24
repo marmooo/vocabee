@@ -7,7 +7,7 @@ fine,良い|罰金
 wrong,間違った
 shoulder,肩
 charge,請求する|突撃|充電
-wind,風
+wind,風|巻く
 eye,目
 pressure,圧力
 patient,患者|我慢強い
@@ -19,7 +19,7 @@ ability,能力
 review,見直す|レビュー
 dead,死んでいる
 date,日付|デート
-wave,波
+wave,波|手を振る
 addition,追加
 piece,一片|作品
 floor,床|階
@@ -63,7 +63,7 @@ happy,幸せな
 degree,程度|学位
 complex,複雑な|複合施設
 dress,服|服を着せる
-pass,通る|渡す
+pass,通る|合格する|渡す
 finally,ついに
 check,確認する|検査
 distance,距離
@@ -74,18 +74,18 @@ particularly,特に
 prove,証明する
 cultural,文化の
 presence,存在
-cover,覆う
-scale,規模|はかり
+cover,覆う|表紙
+scale,規模|はかり|鱗
 operation,操作|手術
 trust,信頼する
-press,押す|報道
+press,押す|報道機関
 chance,機会
 heat,熱
 add,加える
 target,目標
 statement,声明
 financial,財務の
-post,投稿|地位|柱
+post,投稿|郵便|地位
 entire,全体の
 buy,買う
 search,探す
@@ -141,7 +141,7 @@ dream,夢
 center,中心
 horse,馬
 kill,殺す
-bank,銀行
+bank,銀行|土手
 shift,移す|変化
 couple,カップル|2つ
 identity,正体|身元
@@ -157,7 +157,7 @@ glass,ガラス|コップ
 breath,呼吸
 stress,ストレス|強調する
 sea,海
-mine,私のもの|鉱山
+mine,鉱山|私のもの
 reference,言及|参照
 communication,伝達|通信
 nation,国家
@@ -185,7 +185,7 @@ wear,身につける
 variable,変数|変わりやすい
 send,送る
 earth,地球|土
-race,人種|競争
+race,人種|競争|疾走する
 series,連続|シリーズ
 onto,〜の上へ
 indeed,実際に|確かに

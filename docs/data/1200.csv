@@ -12,7 +12,7 @@ protection,保護
 vary,変わる
 neck,首
 historical,歴史的な
-track,跡
+track,跡|追跡する
 secret,秘密
 marriage,結婚
 definition,定義
@@ -31,7 +31,7 @@ crowd,群衆
 latter,後者
 pair,一対
 maybe,多分
-count,数える
+count,数える|重要である
 shop,店
 beat,打つ
 crime,犯罪
@@ -40,7 +40,7 @@ drop,落ちる
 relevant,関連した
 relation,関係
 benefit,利益
-match,試合
+match,試合|合う
 guard,守る
 admit,認める
 arise,生じる
@@ -61,7 +61,7 @@ alternative,代替
 soil,土壌
 guess,推測する
 worth,価値がある
-spring,泉
+spring,泉|春|バネ
 daily,毎日の
 agency,代理店
 tax,税金
@@ -106,7 +106,7 @@ waste,無駄
 obtain,得る
 metal,金属
 title,題名
-score,得点
+score,得点|楽譜
 violence,暴力
 dynamic,動的な
 sorry,ごめんなさい
@@ -116,14 +116,14 @@ collection,収集
 witness,目撃者
 reveal,明らかにする
 matter,問題
-miss,逃す
+miss,逃す|恋しく思う
 gold,金
 actual,実際の
 disorder,混乱
 quiet,静かな
 successful,成功した
 feature,特徴
-strike,打つ
+strike,打つ|同盟罷業
 gun,銃
 pleasure,喜び
 gender,性別
@@ -164,7 +164,7 @@ attend,出席する
 frequency,頻度
 pick,選ぶ
 observation,観察
-cycle,周期
+cycle,周期|自転車
 resistance,抵抗
 representation,表現
 politics,政治
@@ -174,7 +174,7 @@ catch,捕まえる
 sexual,性的な
 wake,目覚める
 purchase,購入する
-stock,株
+stock,株|在庫
 survey,調査
 taste,味
 win,勝つ

@@ -50,7 +50,7 @@ angle,角度
 tall,高い
 platform,プラットフォーム
 equipment,装置
-tear,涙
+tear,涙|裂く
 definitely,確かに
 alive,生きている
 apart,離れて
@@ -86,7 +86,7 @@ technique,技術
 tool,道具
 dependent,依存した
 behaviour,行動
-iron,鉄
+iron,鉄|焼きごて
 substance,物質
 pray,祈る
 department,部門
@@ -102,17 +102,17 @@ probability,確率
 significantly,著しく
 hill,丘
 household,世帯
-tip,先端
+tip,先端|助言|心付け
 delay,遅れ
 shirt,シャツ
 pre,前の
 arrangement,取り決め
 possibly,おそらく
 discourse,論説
-bridge,橋
+bridge,橋|橋渡しする
 observe,観察する
 relief,安心
-stick,棒
+stick,棒|貼り付ける
 creature,生き物
 highlight,強調する
 technical,技術的な
@@ -153,7 +153,7 @@ compare,比較する
 anxiety,不安
 abuse,虐待
 closely,密接に
-quarter,4分の1
+quarter,4分の1|地区
 director,監督
 skill,技術
 translation,翻訳

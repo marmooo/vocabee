@@ -58,7 +58,7 @@ democratic,民主的な
 maintenance,維持
 sale,販売
 glory,栄光
-fix,修理する
+fix,修理する|固定する
 realm,領域
 web,ウェブ
 fiber,繊維
@@ -134,7 +134,7 @@ pop,ポップ
 mess,混乱状態
 steam,蒸気
 normally,通常
-draft,草案
+draft,草案|徴兵
 successfully,うまく
 slope,斜面
 para,〜に関して
@@ -240,7 +240,7 @@ laboratory,実験室
 protocol,議定書
 pilot,パイロット
 duration,期間
-cap,帽子
+cap,帽子|上限
 bid,入札
 dialogue,対話
 deck,甲板

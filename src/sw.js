@@ -1,4 +1,4 @@
-const cacheName = "2026-12-19 15:00";
+const cacheName = "2026-12-25 00:00";
 const urlsToCache = [
   "/vocabee/index.js",
   "/vocabee/drill.js",
