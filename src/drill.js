@@ -191,7 +191,7 @@ function loadVoices() {
   ];
 
   const voicesReady = new Promise((resolve) => {
-    let voices = speechSynthesis.getVoices();
+    const voices = speechSynthesis.getVoices();
     if (voices.length !== 0) {
       resolve(voices);
       return;
@@ -994,11 +994,11 @@ async function handleSpeedTimeout() {
 
   await recordQuizAnswer(answer.en, false);
 
-  setTimeout(async () => {
+  setTimeout(() => {
     buttons.forEach((b) => {
       b.disabled = false;
     });
-    await advanceQuizAfterAnswer(false);
+    advanceQuizAfterAnswer(false);
   }, 400);
 }
 
@@ -1006,7 +1006,7 @@ async function handleSpeedTimeout() {
  * Shared advance logic after a correct choice or timeout.
  * @param {boolean} isCorrect
  */
-async function advanceQuizAfterAnswer(isCorrect) {
+function advanceQuizAfterAnswer(isCorrect) {
   quizQuestionIndex += 1;
   if (isCorrect) {
     quizScore += 1;
@@ -1071,7 +1071,7 @@ function startQuiz(type, progressEl) {
     if (panel) {
       panel.scrollIntoView({ behavior: "instant", block: "start" });
     }
-    window.scrollTo({ top: 0, behavior: "instant" });
+    globalThis.scrollTo({ top: 0, behavior: "instant" });
   });
 }
 
@@ -1087,7 +1087,7 @@ function isCurrentAnswerCorrect() {
  */
 async function recordQuizAnswer(lemma, isCorrect) {
   const index = lemmaIndexMap.get(lemma);
-  let state = wordList[index][2];
+  const state = wordList[index][2];
   let knownDelta = 0;
   let unlearnedDelta = 0;
   let learningDelta = 0;
@@ -1143,11 +1143,11 @@ async function onQuizChoiceClick(event) {
     event.target.textContent = "⭕ " + answer.ja;
     await recordQuizAnswer(answer.en, isCorrect);
 
-    setTimeout(async () => {
+    setTimeout(() => {
       buttons.forEach((b) => {
         b.disabled = false;
       });
-      await advanceQuizAfterAnswer(isCorrect);
+      advanceQuizAfterAnswer(isCorrect);
     }, 300);
   } else {
     speechSynthesis.cancel();
@@ -1687,7 +1687,7 @@ function drawDailyCard() {
   // Darker variants for breakdown value text (readability on white).
   const textBlue = "#2f6db3";
 
-  const palette = levelPalette(currentLevel);
+  const _palette = levelPalette(currentLevel);
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
   // Border so the white card keeps its edge on a white timeline.
@@ -1960,7 +1960,7 @@ async function shareDailyCard() {
   } catch (error) {
     if (error && error.name === "AbortError") return;
   }
-  window.open(
+  globalThis.open(
     `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${
       encodeURIComponent(url)
     }`,
@@ -1979,9 +1979,9 @@ function drawMilestoneCard(milestone, dateLabel) {
   const ctx = canvas.getContext("2d");
   const font = (weight, size) =>
     `${weight} ${size}px system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif`;
-  const ink = "#1f2328";
-  const muted = "#656d76";
-  const green = "#1a7f37";
+  const _ink = "#1f2328";
+  const _muted = "#656d76";
+  const _green = "#1a7f37";
   const palette = levelPalette(currentLevel);
   const bg = ctx.createRadialGradient(
     CARD_WIDTH / 2,
@@ -2191,7 +2191,7 @@ async function shareMilestoneCard() {
   } catch (error) {
     if (error && error.name === "AbortError") return;
   }
-  window.open(
+  globalThis.open(
     `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${
       encodeURIComponent(url)
     }`,
@@ -2360,7 +2360,7 @@ function promptColumnEm(prompts) {
  * (~31mm heading block incl. safety margin; the running
  * clamped so few-question sheets keep a writable row height.
  */
-function rowHeightMm(count, answers) {
+function rowHeightMm(count, _answers) {
   const rows = Math.max(1, Math.ceil(count / 2));
   const available = 224;
   return Math.min(18, Math.max(8, available / rows));
